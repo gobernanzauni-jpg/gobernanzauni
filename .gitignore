@@ -19,11 +19,7 @@ target/
 *.keystore
 google-services.json
 
-# Metadata local de CLI
-.vercel/
-supabase/.temp/
-
-# Sistema / IDE
+# Metadata local de IDE
 .DS_Store
 Thumbs.db
 .idea/

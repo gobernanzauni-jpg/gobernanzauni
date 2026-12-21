@@ -28,7 +28,7 @@ bus.setMaxListeners(500);
 
 /**
  * Native in-process EventEmitter publisher backed by Server-Sent Events (SSE)
- * on Render's persistent Node.js server. Zero external dependency on Supabase.
+ * on Render's persistent Node.js server.
  */
 class SseBroadcastPublisher implements RealtimePublisher {
   async broadcast(topic: string, event: string, payload: unknown): Promise<void> {

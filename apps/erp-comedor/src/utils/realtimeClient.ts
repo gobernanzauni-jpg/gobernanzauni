@@ -22,7 +22,7 @@ function buildStreamUrl(topic: string): string {
 
 /**
  * Suscripción Server-Sent Events (SSE) al canal `chat` / evento `mensaje`
- * servido directamente por `gobernanza-api` en Render (sin Supabase).
+ * servido directamente por `gobernanza-api` en Render.
  */
 export function subscribeChatChannel<TMensaje>(
   onMessage: (mensaje: TMensaje) => void,

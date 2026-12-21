@@ -1,10 +1,10 @@
 # Aprobaciones sugeridas por dominio (ajustar con usuarios reales de GitHub)
 /contracts/                     @equipo-arquitectura
-/supabase/schemas/core/         @equipo-arquitectura @equipo-core
-/supabase/schemas/audit/        @equipo-arquitectura
-/supabase/schemas/comedor/      @equipo-comedor
-/supabase/schemas/transportes/  @equipo-transportes
-/supabase/schemas/centro_medico/ @equipo-centro-medico
+/database/schemas/core/         @equipo-arquitectura @equipo-core
+/database/schemas/audit/        @equipo-arquitectura
+/database/schemas/comedor/      @equipo-comedor
+/database/schemas/transportes/  @equipo-transportes
+/database/schemas/centro_medico/ @equipo-centro-medico
 /apps/api/src/core/             @equipo-arquitectura @equipo-core
 /apps/api/src/modules/comedor-student/ @equipo-comedor
 /apps/api/src/modules/transportes/     @equipo-transportes

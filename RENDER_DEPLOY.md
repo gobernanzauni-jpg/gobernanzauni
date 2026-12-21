@@ -1,63 +1,33 @@
-# Despliegue de Gobernanza UNI en Render (Blueprint + CLI)
+# Despliegue de Gobernanza UNI en Render
 
-Todo el proyecto en `PROYECTO/` está adaptado para **Render** sin romper la compatibilidad actual con Vercel.
+Todo el proyecto en `PROYECTO/` corre **exclusivamente en Render** mediante el Blueprint [render.yaml](render.yaml).
 
-## Servicios incluidos en `render.yaml`
+## Servicios activos en Render
 
 | Servicio | Tipo en Render | Carpeta | Función |
 | --- | --- | --- | --- |
-| `gobernanza-api` | Web Service (Node 24) | `apps/api` | API Hono + Drizzle (`/api/health` como health check) |
+| `gobernanza-db` | PostgreSQL 17 | `database/` | BD única multi-servicio (`public`, `historico_scanneruni`, `core`, `audit`, `comedor`, `transportes`, `centro_medico`) |
+| `gobernanza-api` | Web Service (Node 24) | `apps/api` | API Hono + Drizzle + SSE (`/api/health` como health check) |
 | `erp-comedor` | Static Site (Vite SPA) | `apps/erp-comedor` | ERP administrativo de Comedor (rewrite `/* -> /index.html`) |
-| `dirce-daily-sync` | Cron Job (`0 8 * * *` UTC) | `apps/api` | Sincronización diaria DIRCE (**03:00 AM America/Lima**, actualmente en `DRY_RUN`) |
+| `dirce-daily-sync` | GitHub Actions Cron | `.github/workflows/dirce-daily-sync.yml` | Sincronización diaria DIRCE (**03:00 AM America/Lima**, en modo `DRY_RUN`) |
 
-*(Bloques listos y comentados en `render.yaml` para `erp-transportes`, `erp-centro-medico`, `erp-core-admin` y `gobernanza-db` si deciden migrar la BD desde Supabase a Render Postgres).*
-
-## Paso 1: Subir `PROYECTO/` a un repositorio GitHub privado
-
-Render crea Blueprints leyendo un repositorio GitHub/GitLab:
+## Comandos útiles con Render CLI
 
 ```powershell
-cd c:\Users\LAB1_P1_PC-PROFESOR\gobernanza\PROYECTO
-git init -b main
-git add .
-git commit -m "chore: estructura Gobernanza UNI lista para Render"
-# Conecta tu repo remoto privado en GitHub:
-git remote add origin https://github.com/<TU_ORG>/<TU_REPO>.git
-git push -u origin main
-```
-
-*(El `.gitignore` ya bloquea `.env*`, `.vercel/`, `supabase/.temp/`, `*.jks`, `*.keystore`, `google-services.json`, `node_modules/` y `dist/`).*
-
-## Paso 2: Validar e iniciar sesión con Render CLI
-
-```powershell
-# En una terminal nueva tras instalar winget install -e --id Render.CLI
-render login
 render blueprints validate .\render.yaml
-render whoami
+render services -o text
+render deploys list srv-dckp2il6e07s73cvgjdg
+render logs -r gobernanza-api --limit 100
+render psql gobernanza-db
 ```
 
-## Paso 3: Crear el proyecto en Render (Blueprint)
+## Notas operativas (plan Free)
 
-1. En **Render Dashboard** (tu cuenta abierta) → **New +** → **Blueprint**.
-2. Selecciona el repositorio privado de GitHub que subiste en el Paso 1.
-3. Render detecta automáticamente `render.yaml` y te pedirá únicamente las variables marcadas con `sync: false`:
-   - **`gobernanza-api`:** `DATABASE_URL` (pooler Supabase `:6543`), `CORS_ALLOWED_ORIGINS` (`https://erp-comedor.onrender.com`), `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`. (`JWT_SECRET` se autogenera).
-   - **`erp-comedor`:** `VITE_API_URL` (`https://gobernanza-api.onrender.com/api`), `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`.
-   - **`dirce-daily-sync`:** `DATABASE_URL` y `JWT_SECRET` (se mantiene en `DIRCE_SYNC_MODE=DRY_RUN`).
-4. Haz clic en **Apply**.
-
-## Paso 4: Comandos útiles con Render CLI
-
-```powershell
-render services list          # Ver servicios creados
-render logs -r gobernanza-api # Ver logs en vivo
-render deploys create         # Disparar deploy manual
-```
+- `gobernanza-api` (plan Free) se suspende tras 15 min sin tráfico; el primer request tarda ~30–60 s en despertar.
+- `gobernanza-db` (plan Free, 1 GB) **expira el `2027-01-20`** si no se migra a un plan de pago.
+- Antes de salir a producción estudiantil (picos 06:20–06:30), pasar `gobernanza-api` y `gobernanza-db` a planes pagos sin reposo.
 
 ## Conexión desde el APK Android
-
-Cuando `gobernanza-api` esté activo en Render, usa su URL HTTPS como `BASE_URL` en Retrofit:
 
 ```text
 https://gobernanza-api.onrender.com/api/v1/

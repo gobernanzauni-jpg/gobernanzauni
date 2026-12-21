@@ -1,4 +1,3 @@
-import './bootstrap.js';
 import { Hono } from 'hono';
 import { getSql } from './db/client.js';
 import { createCorsMiddleware } from './middleware/cors.js';
