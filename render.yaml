@@ -1,0 +1,139 @@
+# Render Blueprint — Gobernanza UNI (Plan GRATIS temporal)
+# Documentación: https://render.com/docs/blueprint-spec
+# Región elegida: virginia (menor latencia típica hacia Lima, Perú).
+#
+# NOTA IMPORTANTE SOBRE PLAN GRATIS:
+# - Web Service free se duerme tras 15 min sin tráfico (~30-60s al despertar).
+# - PostgreSQL free en Render (1 GB) EXPIRA a los 30 días si no se migra a pago.
+# - Cron Jobs en Render requieren plan de pago; mientras tanto el sync diario
+#   DIRCE está preparado en .github/workflows/dirce-daily-sync.yml (gratis).
+
+databases:
+  - name: gobernanza-db
+    databaseName: gobernanza_uni
+    user: gobernanza_app
+    plan: free
+    region: virginia
+    postgresMajorVersion: "17"
+
+services:
+  # ---------------------------------------------------------------------------
+  # 1. API Central (Hono + Drizzle + PostgreSQL) — base actual: ERP Comedor
+  # ---------------------------------------------------------------------------
+  - type: web
+    name: gobernanza-api
+    runtime: node
+    region: virginia
+    plan: free
+    rootDir: apps/api
+    buildCommand: corepack enable && corepack prepare pnpm@12.21.0 --activate && pnpm install --frozen-lockfile && pnpm run build
+    startCommand: pnpm run start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "8080"
+      - key: APP_TIMEZONE
+        value: America/Lima
+      - key: PASE_MANUAL_TTL_DIAS
+        value: "7"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: gobernanza-db
+          property: connectionString
+      - key: JWT_SECRET
+        generateValue: true
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false # Completar tras primer deploy: https://erp-comedor.onrender.com
+
+  # ---------------------------------------------------------------------------
+  # 2. ERP Comedor (Static Site gratuito — React + Vite + TS)
+  # ---------------------------------------------------------------------------
+  - type: web
+    name: erp-comedor
+    runtime: static
+    rootDir: apps/erp-comedor
+    buildCommand: corepack enable && corepack prepare pnpm@12.21.0 --activate && pnpm install --frozen-lockfile && pnpm run build
+    staticPublishPath: dist
+    autoDeploy: true
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_API_URL
+        sync: false # Ej: https://gobernanza-api.onrender.com/api
+
+  # ---------------------------------------------------------------------------
+  # 3. Cron Job Diario DIRCE (requiere billing; descomentarlo al pasar a pago)
+  #    Mientras tanto se usa .github/workflows/dirce-daily-sync.yml (GRATIS).
+  # ---------------------------------------------------------------------------
+  # - type: cron
+  #   name: dirce-daily-sync
+  #   runtime: node
+  #   region: virginia
+  #   plan: starter
+  #   rootDir: apps/api
+  #   schedule: "0 8 * * *" # 03:00 AM America/Lima
+  #   buildCommand: corepack enable && corepack prepare pnpm@12.21.0 --activate && pnpm install --frozen-lockfile && pnpm run build
+  #   startCommand: pnpm run cron:dirce-sync
+  #   envVars:
+  #     - key: NODE_VERSION
+  #       value: "24"
+  #     - key: NODE_ENV
+  #       value: production
+  #     - key: APP_TIMEZONE
+  #       value: America/Lima
+  #     - key: DIRCE_SYNC_MODE
+  #       value: DRY_RUN
+  #     - key: DATABASE_URL
+  #       fromDatabase:
+  #         name: gobernanza-db
+  #         property: connectionString
+  #     - key: JWT_SECRET
+  #       fromService:
+  #         type: web
+  #         name: gobernanza-api
+  #         envVarKey: JWT_SECRET
+
+  # ---------------------------------------------------------------------------
+  # 4. Futuros ERPs (descomentar cuando cada app tenga package.json y build)
+  # ---------------------------------------------------------------------------
+  # - type: web
+  #   name: erp-transportes
+  #   runtime: static
+  #   rootDir: apps/erp-transportes
+  #   buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm run build
+  #   staticPublishPath: dist
+  #   routes:
+  #     - type: rewrite
+  #       source: /*
+  #       destination: /index.html
+  #
+  # - type: web
+  #   name: erp-centro-medico
+  #   runtime: static
+  #   rootDir: apps/erp-centro-medico
+  #   buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm run build
+  #   staticPublishPath: dist
+  #   routes:
+  #     - type: rewrite
+  #       source: /*
+  #       destination: /index.html
+  #
+  # - type: web
+  #   name: erp-core-admin
+  #   runtime: static
+  #   rootDir: apps/erp-core-admin
+  #   buildCommand: corepack enable && pnpm install --frozen-lockfile && pnpm run build
+  #   staticPublishPath: dist
+  #   routes:
+  #     - type: rewrite
+  #       source: /*
+  #       destination: /index.html

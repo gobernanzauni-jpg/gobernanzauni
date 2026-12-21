@@ -1,0 +1,29 @@
+# Dependencias y builds
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+build/
+**/build/
+target/
+**/target/
+.gradle/
+**/.gradle/
+
+# Variables de entorno y secretos (NUNCA subir a Git)
+.env
+.env.*
+!.env.example
+!.env.production.example
+*.jks
+*.keystore
+google-services.json
+
+# Metadata local de CLI
+.vercel/
+supabase/.temp/
+
+# Sistema / IDE
+.DS_Store
+Thumbs.db
+.idea/

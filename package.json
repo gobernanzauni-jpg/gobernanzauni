@@ -1,0 +1,15 @@
+{
+  "name": "gobernanza-uni",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Plataforma global Gobernanza UNI: Core (DIRCE), Comedor, Transportes (La Burra), Centro Médico y APK único estudiantil",
+  "scripts": {
+    "dev:api": "npx.cmd --yes pnpm@12.21.0 --dir apps/api run dev",
+    "dev:comedor": "npx.cmd --yes pnpm@12.21.0 --dir apps/erp-comedor run dev",
+    "build:api": "npx.cmd --yes pnpm@12.21.0 --dir apps/api run build",
+    "build:comedor": "npx.cmd --yes pnpm@12.21.0 --dir apps/erp-comedor run build",
+    "typecheck:api": "npx.cmd --yes pnpm@12.21.0 --dir apps/api run typecheck",
+    "typecheck:comedor": "npx.cmd --yes pnpm@12.21.0 --dir apps/erp-comedor run typecheck",
+    "test:api": "npx.cmd --yes pnpm@12.21.0 --dir apps/api run test"
+  }
+}

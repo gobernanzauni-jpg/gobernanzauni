@@ -1,0 +1,43 @@
+name: DIRCE Daily Sync (Free Cron Replacement)
+
+on:
+  schedule:
+    # 08:00 UTC = 03:00 AM America/Lima (antes del pico 06:20 del Comedor)
+    - cron: "0 8 * * *"
+  workflow_dispatch:
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/api
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.21.0
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "pnpm"
+          cache-dependency-path: apps/api/pnpm-lock.yaml
+
+      - name: Install dependencies and build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run build
+
+      - name: Run DIRCE sync job
+        env:
+          NODE_ENV: production
+          APP_TIMEZONE: America/Lima
+          DIRCE_SYNC_MODE: ${{ vars.DIRCE_SYNC_MODE || 'DRY_RUN' }}
+          DATABASE_URL: ${{ secrets.RENDER_DATABASE_URL }}
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: pnpm run cron:dirce-sync

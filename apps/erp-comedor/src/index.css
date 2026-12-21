@@ -1,0 +1,186 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* === Altura 100% para que el Layout controle el scroll === */
+html, body, #root {
+  height: 100%;
+}
+
+:root {
+  font-family: 'Inter', system-ui, Avenir, Helvetica, Arial, sans-serif;
+  line-height: 1.5;
+  font-weight: 400;
+  color-scheme: light;
+  color: #1A1A1A;
+  background-color: #FAF9F7;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  /* tailwind.config.js mapea rounded-lg/md/sm a var(--radius) (calc con -2px/-4px) --
+     nunca estuvo definida acá, así que las 55 instancias de rounded-lg del sistema
+     (incluida la pill activa de SegmentedControl) renderizaban con radio 0 (var()
+     sin fallback y sin custom property que la resuelva cae al valor inicial de
+     border-radius). 0.5rem es el default de shadcn/ui y de rounded-lg en Tailwind
+     sin overrides -- restaura el comportamiento esperado en todo el sistema. */
+  --radius: 0.5rem;
+}
+
+a {
+  font-weight: 500;
+  color: #000000;
+  text-decoration: inherit;
+}
+a:hover { color: #000000; }
+
+body {
+  margin: 0;
+  /* display: flex; */
+  /* place-items: center; */
+  min-width: 320px;
+  /* min-height: 100vh; */
+  overflow-x: hidden; /* evita scroll horizontal global */
+  font-family: 'Inter', system-ui, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+h1 { font-size: 3.2em; line-height: 1.1; }
+
+button.global-style {
+  border-radius: 8px;
+  border: 1px solid transparent;
+  padding: 0.6em 1.2em;
+  font-size: 1em;
+  font-weight: 500;
+  font-family: inherit;
+  background-color: #1a1a1a;
+  cursor: pointer;
+  transition: border-color 0.25s;
+}
+button.global-style:hover { border-color: #f75a00; color: #000; cursor: pointer; }
+button.global-style:focus { border-color: #f75a00; }
+button.global-style:focus-visible { outline: 4px auto -webkit-focus-ring-color; }
+
+.cls_btn_recepcion:focus { background-color: #00197f; border-color: #fff; }
+
+@media (prefers-color-scheme: light) {
+  :root { color: #213547; background-color: #ffffff; }
+  a:hover { color: #555555; }
+}
+
+/* ===== Estilos del Navbar ===== */
+.nav-title {
+  font-size: 1.5rem;
+  font-weight: 600;
+  color: white;
+  margin-left: 1rem;
+  white-space: nowrap;
+}
+.nav-link {
+  display: inline-block;
+  padding: 0.5rem 1rem;
+  font-weight: 600;
+  color: white;
+  text-decoration: none;
+  transition: all 0.3s ease-in-out;
+}
+.nav-link:hover {
+  color: #ffcccb;
+  background-color: rgba(255, 255, 255, 0.2);
+  border-radius: 8px;
+}
+
+@media (max-width: 768px) {
+  .nav-title { font-size: 0.875rem; }
+  .nav-link { display: block; text-align: center; }
+  .flex-wrap { flex-wrap: wrap; }
+}
+
+/* ===== Ajustes de la página Dashboard ===== */
+.dashboard-container { padding-top: 4rem; padding-left: 1rem; margin: 0 auto; }
+.dashboard-title { font-size: 1.5rem; font-weight: bold; color: #a82424; margin-bottom: 0.5rem; }
+.dashboard-subtitle { font-size: 1rem; color: #000000; }
+
+/* ===== Estilos Generales para las Páginas ===== */
+.page-container { padding-top: 4rem; padding-left: 1rem; max-width: 900px; margin: 0 auto; }
+.page-title { font-size: 1.5rem; font-weight: bold; color: #a82424; margin-bottom: 0.5rem; }
+.page-subtitle { font-size: 1rem; color: #000000; }
+
+@layer base {}
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  body { @apply bg-background text-foreground; }
+}
+
+.spinner { position: relative; width: 48px; height: 48px; }
+.spinner div {
+  box-sizing: border-box;
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  border: 4px solid transparent;
+  border-top-color: #f97316;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+}
+.spinner div:nth-child(2) {
+  border: 4px solid transparent;
+  border-bottom-color: #f97316;
+  animation-direction: reverse;
+  animation-delay: 0.5s;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ===== Ocultar el icono nativo de inputs type="time" ===== */
+input[type="time"]::-webkit-calendar-picker-indicator { display: none; -webkit-appearance: none; }
+input[type="time"]::-webkit-clear-button,
+input[type="time"]::-webkit-inner-spin-button { display: none; -webkit-appearance: none; }
+input[type="time"]::-moz-focus-inner { border: 0; }
+
+/* ===== Marca de agua ===== */
+.logo-watermark { position: relative; z-index: 0; }
+.logo-watermark::before {
+  content: "";
+  top: 50%;
+  position: fixed;
+  inset: 0;
+  background: url("/img/Uni-logo_transparente_granate.png") center 120px / 40% no-repeat;
+  opacity: 0.07;
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* ===== Scrollbar moderno & utilidades ===== */
+@layer utilities {
+  .modern-scroll {
+    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: #94a3b8 #f1f5f9;
+  }
+  .modern-scroll::-webkit-scrollbar { width: 10px; }
+  .modern-scroll::-webkit-scrollbar-track { background: #f1f5f9; border-radius: 9999px; }
+  .modern-scroll::-webkit-scrollbar-thumb {
+    background: #cbd5e1;
+    border-radius: 9999px;
+    border: 2px solid #f1f5f9;
+  }
+  .modern-scroll:hover::-webkit-scrollbar-thumb { background: #94a3b8; }
+  .modern-scroll:active::-webkit-scrollbar-thumb { background: #64748b; }
+
+  .scroll-fade { -webkit-mask-image: none !important; mask-image: none !important; }
+  .scroll-fade-bottom {
+    -webkit-mask-image: linear-gradient(to bottom, black 0%, black calc(100% - 20px), transparent 100%);
+    mask-image: linear-gradient(to bottom, black 0%, black calc(100% - 20px), transparent 100%);
+  }
+}
+
+/* ===== Ocultar el icono nativo de inputs type="date" ===== */
+input[type="date"]::-webkit-calendar-picker-indicator { display: none; -webkit-appearance: none; }
+input[type="date"]::-webkit-clear-button,
+input[type="date"]::-webkit-inner-spin-button { display: none; -webkit-appearance: none; }
+input[type="date"]::-moz-focus-inner { border: 0; }
+input[type="date"]::-moz-calendar-picker-indicator { display: none; }
