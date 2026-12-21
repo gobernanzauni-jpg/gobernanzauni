@@ -26,6 +26,7 @@ import { dashboardRoutes } from './modules/dashboard/dashboard.routes.js';
 import { estadoTicketRoutes } from './modules/estado-ticket/estado-ticket.routes.js';
 import { historialRoutes } from './modules/historial/historial.routes.js';
 import { historicoRoutes } from './modules/historico/historico.routes.js';
+import { realtimeRoutes } from './lib/realtime.js';
 
 const app = new Hono();
 
@@ -69,5 +70,6 @@ app.route('/api/dashboard', dashboardRoutes);
 app.route('/api/estado_ticket', estadoTicketRoutes);
 app.route('/api/historial', historialRoutes);
 app.route('/api/historico', historicoRoutes);
+app.route('/api/realtime', realtimeRoutes);
 
 export default app;

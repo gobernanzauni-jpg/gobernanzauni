@@ -1,31 +1,3 @@
-import { createClient, type RealtimeChannel, type SupabaseClient } from "@supabase/supabase-js";
-
-let supabaseInstance: SupabaseClient | null = null;
-
-function getSupabaseClient(): SupabaseClient | null {
-  if (supabaseInstance) {
-    return supabaseInstance;
-  }
-
-  const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined;
-  const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
-
-  if (!supabaseUrl || !supabaseAnonKey) {
-    console.warn("[Realtime] Faltan VITE_SUPABASE_URL o VITE_SUPABASE_ANON_KEY.");
-    return null;
-  }
-
-  supabaseInstance = createClient(supabaseUrl, supabaseAnonKey, {
-    realtime: {
-      params: {
-        eventsPerSecond: 10,
-      },
-    },
-  });
-
-  return supabaseInstance;
-}
-
 export interface ProgramacionChannelHandlers<
   TUpdates = unknown,
   TRaciones = unknown,
@@ -38,33 +10,42 @@ export interface ProgramacionChannelHandlers<
   onError?: () => void;
 }
 
+function getApiBaseUrl(): string {
+  const configured = (import.meta.env.VITE_API_URL as string | undefined) || "/api";
+  return configured.replace(/\/$/, "");
+}
+
+function buildStreamUrl(topic: string): string {
+  const base = getApiBaseUrl();
+  return `${base}/realtime/stream?topic=${encodeURIComponent(topic)}`;
+}
+
 /**
- * Suscripción Broadcast al canal público de chat (`chat` / evento `mensaje`).
+ * Suscripción Server-Sent Events (SSE) al canal `chat` / evento `mensaje`
+ * servido directamente por `gobernanza-api` en Render (sin Supabase).
  */
 export function subscribeChatChannel<TMensaje>(
   onMessage: (mensaje: TMensaje) => void,
 ): () => void {
-  const client = getSupabaseClient();
-  if (!client) {
-    return () => {};
-  }
+  const source = new EventSource(buildStreamUrl("chat"));
 
-  const channel: RealtimeChannel = client
-    .channel("chat")
-    .on("broadcast", { event: "mensaje" }, ({ payload }) => {
-      if (payload) {
-        onMessage(payload as TMensaje);
-      }
-    })
-    .subscribe();
+  source.addEventListener("mensaje", (event) => {
+    try {
+      const payload = JSON.parse((event as MessageEvent<string>).data) as TMensaje;
+      onMessage(payload);
+    } catch (err) {
+      console.warn("[Realtime] Error parseando mensaje de chat:", err);
+    }
+  });
 
   return () => {
-    void client.removeChannel(channel);
+    source.close();
   };
 }
 
 /**
- * Suscripción Broadcast al canal público `programacion:{id}` para cupos, totalizadores y últimos tickets.
+ * Suscripción Server-Sent Events (SSE) al canal `programacion:{id}` para cupos,
+ * totalizadores y últimos tickets, servido directamente por `gobernanza-api` en Render.
  */
 export function subscribeProgramacionChannel<
   TUpdates = unknown,
@@ -74,43 +55,50 @@ export function subscribeProgramacionChannel<
   idProgramacion: number,
   handlers: ProgramacionChannelHandlers<TUpdates, TRaciones, TUltimos>,
 ): () => void {
-  const client = getSupabaseClient();
-  if (!client) {
-    return () => {};
-  }
+  const source = new EventSource(buildStreamUrl(`programacion:${idProgramacion}`));
 
-  let channel = client.channel(`programacion:${idProgramacion}`);
+  source.addEventListener("ready", () => {
+    handlers.onSubscribed?.();
+  });
 
   if (handlers.onUpdates) {
     const cb = handlers.onUpdates;
-    channel = channel.on("broadcast", { event: "updates" }, ({ payload }) => {
-      if (payload) cb(payload as TUpdates);
+    source.addEventListener("updates", (event) => {
+      try {
+        cb(JSON.parse((event as MessageEvent<string>).data) as TUpdates);
+      } catch (err) {
+        console.warn("[Realtime] Error parseando updates:", err);
+      }
     });
   }
 
   if (handlers.onRaciones) {
     const cb = handlers.onRaciones;
-    channel = channel.on("broadcast", { event: "raciones" }, ({ payload }) => {
-      if (payload) cb(payload as TRaciones);
+    source.addEventListener("raciones", (event) => {
+      try {
+        cb(JSON.parse((event as MessageEvent<string>).data) as TRaciones);
+      } catch (err) {
+        console.warn("[Realtime] Error parseando raciones:", err);
+      }
     });
   }
 
   if (handlers.onUltimosTickets) {
     const cb = handlers.onUltimosTickets;
-    channel = channel.on("broadcast", { event: "ultimosTickets" }, ({ payload }) => {
-      if (payload) cb(payload as TUltimos);
+    source.addEventListener("ultimosTickets", (event) => {
+      try {
+        cb(JSON.parse((event as MessageEvent<string>).data) as TUltimos);
+      } catch (err) {
+        console.warn("[Realtime] Error parseando ultimosTickets:", err);
+      }
     });
   }
 
-  channel.subscribe((status) => {
-    if (status === "SUBSCRIBED") {
-      handlers.onSubscribed?.();
-    } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-      handlers.onError?.();
-    }
-  });
+  source.onerror = () => {
+    handlers.onError?.();
+  };
 
   return () => {
-    void client.removeChannel(channel);
+    source.close();
   };
 }

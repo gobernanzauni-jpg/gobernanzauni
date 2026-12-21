@@ -354,7 +354,7 @@ export default function RecepcionAlumnos() {
     }, 2000);
   };
 
-  /** ----- Supabase Realtime Broadcast (suscripción a totalizadores) ----- */
+  /** ----- Tiempo real SSE (suscripción a totalizadores) ----- */
   const activeProgramacionId =
     programacionEncontrada && bloquearFormulario && programacion > 0
       ? programacion

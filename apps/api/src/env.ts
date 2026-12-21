@@ -14,9 +14,7 @@ const envSchema = z.object({
     .transform((v) => v === 'true'),
   CORS_ALLOWED_ORIGINS: z
     .string()
-    .default('http://localhost:5173,http://localhost:3000,http://localhost:8080'),
-  SUPABASE_URL: z.string().url().optional(),
-  SUPABASE_SERVICE_ROLE_KEY: z.string().min(1).optional(),
+    .default('https://erp-comedor.onrender.com,http://localhost:5173,http://localhost:3000,http://localhost:8080'),
   APP_TIMEZONE: z.string().default('America/Lima'),
   PASE_MANUAL_TTL_DIAS: z.coerce.number().int().positive().default(7),
 });
@@ -40,8 +38,6 @@ export function getEnv(): AppEnv {
     JWT_SECRET: process.env.JWT_SECRET,
     COOKIE_SECURE: process.env.COOKIE_SECURE,
     CORS_ALLOWED_ORIGINS: process.env.CORS_ALLOWED_ORIGINS,
-    SUPABASE_URL: process.env.SUPABASE_URL,
-    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
     APP_TIMEZONE: process.env.APP_TIMEZONE,
     PASE_MANUAL_TTL_DIAS: process.env.PASE_MANUAL_TTL_DIAS,
   });

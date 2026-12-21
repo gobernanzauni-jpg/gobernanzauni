@@ -1,4 +1,6 @@
-import { getEnv } from '../env.js';
+import { EventEmitter } from 'node:events';
+import { Hono } from 'hono';
+import { streamSSE } from 'hono/streaming';
 
 export interface ProgramacionRealtimeEnvelope<T> {
   idProgramacion: number;
@@ -10,58 +12,32 @@ export interface ProgramacionRealtimeEnvelope<T> {
   data: T;
 }
 
+export interface RealtimeMessage {
+  topic: string;
+  event: string;
+  payload: unknown;
+}
+
 export interface RealtimePublisher {
   broadcast(topic: string, event: string, payload: unknown): Promise<void>;
 }
 
+const bus = new EventEmitter();
+// Allow many concurrent ERP tabs/screens without Node listener warnings.
+bus.setMaxListeners(500);
+
 /**
- * Stateless Supabase Realtime REST broadcast publisher for serverless functions.
+ * Native in-process EventEmitter publisher backed by Server-Sent Events (SSE)
+ * on Render's persistent Node.js server. Zero external dependency on Supabase.
  */
-class SupabaseBroadcastPublisher implements RealtimePublisher {
+class SseBroadcastPublisher implements RealtimePublisher {
   async broadcast(topic: string, event: string, payload: unknown): Promise<void> {
-    const env = getEnv();
-    if (!env.SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
-      return;
-    }
-
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 3000);
-
-    try {
-      const url = `${env.SUPABASE_URL.replace(/\/$/, '')}/realtime/v1/api/broadcast`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: env.SUPABASE_SERVICE_ROLE_KEY,
-          Authorization: `Bearer ${env.SUPABASE_SERVICE_ROLE_KEY}`,
-        },
-        body: JSON.stringify({
-          messages: [
-            {
-              topic,
-              event,
-              payload,
-            },
-          ],
-        }),
-        signal: controller.signal,
-      });
-
-      if (!response.ok) {
-        const bodyText = await response.text().catch(() => '');
-        console.error(`[Realtime] Broadcast HTTP ${response.status} on ${topic}/${event}: ${bodyText}`);
-      }
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : String(error);
-      console.error(`[Realtime] Broadcast error on ${topic}/${event}: ${msg}`);
-    } finally {
-      clearTimeout(timeout);
-    }
+    const message: RealtimeMessage = { topic, event, payload };
+    bus.emit(topic, message);
   }
 }
 
-let publisherInstance: RealtimePublisher = new SupabaseBroadcastPublisher();
+let publisherInstance: RealtimePublisher = new SseBroadcastPublisher();
 
 export function setRealtimePublisher(custom: RealtimePublisher): void {
   publisherInstance = custom;
@@ -69,6 +45,16 @@ export function setRealtimePublisher(custom: RealtimePublisher): void {
 
 export function getRealtimePublisher(): RealtimePublisher {
   return publisherInstance;
+}
+
+export function subscribeTopic(
+  topic: string,
+  listener: (message: RealtimeMessage) => void,
+): () => void {
+  bus.on(topic, listener);
+  return () => {
+    bus.off(topic, listener);
+  };
 }
 
 export async function publishChatMessage(dto: unknown): Promise<void> {
@@ -92,3 +78,62 @@ export async function publishProgramacionEvent<T>(
   };
   await publisherInstance.broadcast(`programacion:${programacion.id}`, event, envelope);
 }
+
+const ALLOWED_TOPIC_RE = /^(chat|programacion:\d+)$/;
+
+export const realtimeRoutes = new Hono();
+
+/**
+ * GET /api/realtime/stream?topic=chat|programacion:<id>
+ * Server-Sent Events stream consumed by the ERP frontend (EventSource).
+ */
+realtimeRoutes.get('/stream', (c) => {
+  const topic = c.req.query('topic') ?? '';
+  if (!ALLOWED_TOPIC_RE.test(topic)) {
+    return c.json({ message: 'Canal de tiempo real inválido.', code: 'INVALID_TOPIC' }, 400);
+  }
+
+  return streamSSE(c, async (stream) => {
+    let closed = false;
+
+    const sendEvent = async (msg: RealtimeMessage) => {
+      if (closed) return;
+      try {
+        await stream.writeSSE({
+          event: msg.event,
+          data: JSON.stringify(msg.payload),
+        });
+      } catch {
+        closed = true;
+      }
+    };
+
+    const unsubscribe = subscribeTopic(topic, (msg) => {
+      void sendEvent(msg);
+    });
+
+    const heartbeat = setInterval(() => {
+      if (closed) return;
+      void stream
+        .writeSSE({ event: 'ping', data: String(Date.now()) })
+        .catch(() => {
+          closed = true;
+        });
+    }, 25_000);
+
+    stream.onAbort(() => {
+      closed = true;
+      clearInterval(heartbeat);
+      unsubscribe();
+    });
+
+    await stream.writeSSE({ event: 'ready', data: JSON.stringify({ topic }) });
+
+    while (!closed) {
+      await stream.sleep(10_000);
+    }
+
+    clearInterval(heartbeat);
+    unsubscribe();
+  });
+});
