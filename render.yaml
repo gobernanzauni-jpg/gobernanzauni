@@ -26,7 +26,7 @@ services:
     region: virginia
     plan: free
     rootDir: apps/api
-    buildCommand: corepack enable && corepack prepare pnpm@12.21.0 --activate && pnpm install --frozen-lockfile && pnpm run build
+    buildCommand: pnpm install --frozen-lockfile && pnpm run build
     startCommand: pnpm run start
     healthCheckPath: /api/health
     autoDeploy: true
@@ -59,7 +59,7 @@ services:
     name: erp-comedor
     runtime: static
     rootDir: apps/erp-comedor
-    buildCommand: corepack enable && corepack prepare pnpm@12.21.0 --activate && pnpm install --frozen-lockfile && pnpm run build
+    buildCommand: pnpm install --frozen-lockfile && pnpm run build
     staticPublishPath: dist
     autoDeploy: true
     routes:
