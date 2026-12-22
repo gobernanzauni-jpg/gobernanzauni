@@ -67,6 +67,7 @@ const NavBar = () => {
     } else if (
       p.startsWith("/areas-y-tipos-servicio") ||
       p.startsWith("/horarios-de-turno") ||
+      p.startsWith("/politicas-comedor") ||
       p.startsWith("/usuarios")
     ) {
       setOpenDropdown("configuraciones");
@@ -420,6 +421,7 @@ const NavBar = () => {
                 (openDropdown === "configuraciones" ||
                   isActive("/areas-y-tipos-servicio") ||
                   isActive("/horarios-de-turno") ||
+                  isActive("/politicas-comedor") ||
                   isActive("/usuarios")) &&
                   activeTop,
               )}
@@ -492,7 +494,16 @@ const NavBar = () => {
                       </>
                     )}
 
-                    {/* Mostrar "Cambiar Contraseña" para ADMINISTRADORES y USUARIOS */}
+                    {/* Mostrar "Cambiar Contraseña" y "Políticas y Escáner" para ADMINISTRADORES y USUARIOS */}
+                    <Link
+                      to="/politicas-comedor"
+                      className={cls(
+                        childLinkBase,
+                        isActive("/politicas-comedor") && activeChild,
+                      )}
+                    >
+                      Políticas y Escáner QR
+                    </Link>
                     <Link
                       to="/cambiar-contrasena"
                       className={cls(

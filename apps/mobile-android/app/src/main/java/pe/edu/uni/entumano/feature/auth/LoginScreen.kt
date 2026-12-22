@@ -60,44 +60,63 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import pe.edu.uni.entumano.R
 import pe.edu.uni.entumano.core.designsystem.UniArchitecturalHero
 import pe.edu.uni.entumano.core.designsystem.UniPalette
 import pe.edu.uni.entumano.core.designsystem.UniTheme
 import pe.edu.uni.entumano.core.ui.UniPrimaryButton
 import pe.edu.uni.entumano.data.mock.UniMockRepository
+import pe.edu.uni.entumano.data.remote.AuthSession
+import pe.edu.uni.entumano.data.remote.UniApiClient
 
 private enum class LoginStage { FORM, VALIDATING, VERIFIED }
 
 @Composable
 fun LoginScreen(
-    onAuthenticated: () -> Unit,
+    onAuthenticated: (AuthSession) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = UniTheme.colors
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val appVersion = remember(context) {
         runCatching {
             @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.2.0"
-        }.getOrDefault("0.2.0")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.3.0"
+        }.getOrDefault("0.3.0")
     }
 
-    var uniCode by remember { mutableStateOf(UniMockRepository.student.code) }
-    var password by remember { mutableStateOf("•••••••••") }
+    var uniCode by remember { mutableStateOf("20261280A") }
+    var password by remember { mutableStateOf("12345678") }
     var showPassword by remember { mutableStateOf(false) }
     var stage by remember { mutableStateOf(LoginStage.FORM) }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+    var verifiedSession by remember { mutableStateOf<AuthSession?>(null) }
 
-    LaunchedEffect(stage) {
-        when (stage) {
-            LoginStage.FORM -> Unit
-            LoginStage.VALIDATING -> {
-                delay(750)
+    LaunchedEffect(stage, verifiedSession) {
+        if (stage == LoginStage.VERIFIED && verifiedSession != null) {
+            delay(450)
+            onAuthenticated(verifiedSession!!)
+        }
+    }
+
+    fun submitLogin() {
+        errorMsg = null
+        if (uniCode.isBlank() || password.isBlank()) {
+            errorMsg = "Ingresa tu código UNI y contraseña."
+            return
+        }
+        stage = LoginStage.VALIDATING
+        scope.launch {
+            val result = UniApiClient.login(uniCode, password)
+            if (result.ok && result.data != null) {
+                verifiedSession = result.data
                 stage = LoginStage.VERIFIED
-            }
-            LoginStage.VERIFIED -> {
-                delay(450)
-                onAuthenticated()
+            } else {
+                errorMsg = result.errorMessage ?: "Credenciales inválidas."
+                stage = LoginStage.FORM
             }
         }
     }
@@ -202,11 +221,20 @@ fun LoginScreen(
                                             ),
                                         )
 
-                                        Spacer(Modifier.height(24.dp))
+                                        if (errorMsg != null) {
+                                            Spacer(Modifier.height(12.dp))
+                                            Text(
+                                                text = errorMsg!!,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = c.danger,
+                                            )
+                                        }
+
+                                        Spacer(Modifier.height(20.dp))
 
                                         UniPrimaryButton(
                                             text = "Iniciar sesión",
-                                            onClick = { stage = LoginStage.VALIDATING },
+                                            onClick = { submitLogin() },
                                             modifier = Modifier.fillMaxWidth(),
                                             icon = Icons.Rounded.VerifiedUser,
                                         )
@@ -254,7 +282,7 @@ fun LoginScreen(
                                             )
                                             Spacer(Modifier.height(4.dp))
                                             Text(
-                                                text = "Bienvenido, ${UniMockRepository.student.firstName} · ${UniMockRepository.student.faculty}",
+                                                text = "Bienvenido, ${verifiedSession?.student?.nombre ?: UniMockRepository.student.firstName} · ${verifiedSession?.student?.facultadAbreviatura ?: UniMockRepository.student.faculty}",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = c.textSecondary,
                                             )

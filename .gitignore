@@ -15,9 +15,17 @@ target/
 .env.*
 !.env.example
 !.env.production.example
+# Hojas de cálculo con padrones reales (NUNCA subir a Git)
+*.xlsx
+*.xls
+# Android local / builds
 *.jks
 *.keystore
 google-services.json
+local.properties
+**/local.properties
+*.apk
+*.aab
 
 # Metadata local de IDE
 .DS_Store

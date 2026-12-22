@@ -319,10 +319,10 @@ object UniMockRepository {
     )
 
     val absenceRules = listOf(
-        AbsenceRule("Es falta", true, "Reservas y no vas", "Si no asistes ni cancelas antes de la hora límite (11:00 almuerzo / 16:00 cena), suma una inasistencia."),
-        AbsenceRule("No es falta", false, "Llegas fuera de tu turno", "Tu ticket sigue siendo válido dentro del horario general del servicio; no suma falta."),
-        AbsenceRule("No es falta", false, "Cancelas antes del límite", "Tu cupo vuelve al sistema para otro compañero en Turno Libre."),
-        AbsenceRule("No se cuenta", null, "Turno Libre o desayuno", "El desayuno es por orden de llegada y el Turno Libre no genera penalidad."),
+        AbsenceRule("Es falta", true, "Reservas y no vas", "Si no asistes ni cancelas dentro de la ventana permitida, suma una inasistencia (registro informativo)."),
+        AbsenceRule("Regla estricta", null, "Solo en el turno elegido", "Solo puedes ingresar en tu área y turno vigente. Si cambiaste de turno, tu QR anterior queda inválido."),
+        AbsenceRule("No es falta", false, "Cancelas a tiempo", "Tu cupo pasa a la bolsa de Turno Libre y no suma falta, pero ya no podrás volver a reservar esa comida hoy."),
+        AbsenceRule("No se cuenta", null, "Desayuno, Residente o Turno Libre", "El desayuno es por orden de llegada, los residentes recogen en Punto Residencia y el Turno Libre no suma falta."),
     )
 
     val transportRoutes = listOf(

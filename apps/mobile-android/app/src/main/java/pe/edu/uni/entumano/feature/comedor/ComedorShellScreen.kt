@@ -55,8 +55,10 @@ fun ComedorShellScreen(
     onOpenSacarTurno: () -> Unit,
     onToggleBrightness: () -> Unit,
     onChangeSlot: (ComedorSlot) -> Unit,
+    onLiveChangeSlot: (ticketId: Int, newAreaId: Int, newTurnoProgramadoId: Int) -> Unit = { _, _, _ -> },
     onCancelReservation: () -> Unit,
     onChangeAbsencesPreview: (Int) -> Unit,
+    onRefreshLive: () -> Unit = {},
     onBackHome: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -94,7 +96,7 @@ fun ComedorShellScreen(
                             color = Color.White,
                         )
                         Text(
-                            text = "Viernes 11 de diciembre",
+                            text = uiState.liveComedorHoy?.let { "${it.fecha} · ${it.periodCode}" } ?: "Viernes 11 de diciembre",
                             style = MaterialTheme.typography.bodySmall,
                             color = UniPalette.Dorado200,
                         )
@@ -162,12 +164,14 @@ fun ComedorShellScreen(
                 uiState = uiState,
                 onToggleBrightness = onToggleBrightness,
                 onChangeSlot = onChangeSlot,
+                onLiveChangeSlot = onLiveChangeSlot,
                 onCancelReservation = onCancelReservation,
                 onOpenSacarTurno = onOpenSacarTurno,
                 modifier = Modifier.weight(1f),
             )
             ComedorSubTab.MI_ASISTENCIA -> MiAsistenciaView(
-                absencesCount = uiState.absencesCount,
+                absencesCount = uiState.liveAsistencia?.faltas ?: uiState.absencesCount,
+                liveAsistencia = uiState.liveAsistencia,
                 onChangeAbsencesPreview = onChangeAbsencesPreview,
                 modifier = Modifier.weight(1f),
             )

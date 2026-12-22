@@ -54,7 +54,14 @@ fun PerfilScreen(
     modifier: Modifier = Modifier,
 ) {
     val c = UniTheme.colors
-    val student = UniMockRepository.student
+    val mock = UniMockRepository.student
+    val displayCode = uiState.studentCode.ifBlank { mock.code }
+    val displayFullName = uiState.studentFullName.ifBlank { mock.fullName }
+    val displayInitials = uiState.studentInitials.ifBlank { mock.initials }
+    val displayEmail = uiState.studentEmail.ifBlank { mock.email }
+    val displayFaculty = uiState.studentFaculty.ifBlank { mock.faculty }
+    val displaySubtitle = uiState.studentSpecialty.ifBlank { mock.cycle }
+    val displayTerm = uiState.periodCode.ifBlank { "2026-I" }
 
     LazyColumn(
         modifier = modifier
@@ -83,7 +90,7 @@ fun PerfilScreen(
                         color = Color.White,
                     )
                     Text(
-                        text = "${student.fullName} · Código ${student.code}",
+                        text = "$displayFullName · Código $displayCode",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.84f),
                     )
@@ -111,19 +118,19 @@ fun PerfilScreen(
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = student.initials,
+                                text = displayInitials,
                                 style = MaterialTheme.typography.titleLarge,
                                 color = Color.White,
                             )
                         }
                         Column {
                             Text(
-                                text = student.fullName,
+                                text = displayFullName,
                                 style = MaterialTheme.typography.titleLarge,
                                 color = c.textPrimary,
                             )
                             Text(
-                                text = student.email,
+                                text = displayEmail,
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = c.textSecondary,
                             )
@@ -133,12 +140,12 @@ fun PerfilScreen(
                     Spacer(Modifier.height(14.dp))
 
                     UniTonalCard(modifier = Modifier.fillMaxWidth()) {
-                        ProfileKeyValueRow("Código UNI", student.code)
+                        ProfileKeyValueRow("Código UNI", displayCode)
                         Spacer(Modifier.height(6.dp))
-                        ProfileKeyValueRow("Facultad", "${student.faculty} · ${student.cycle}")
+                        ProfileKeyValueRow("Facultad", "$displayFaculty · $displaySubtitle")
                         Spacer(Modifier.height(6.dp))
                         ProfileKeyValueRow(
-                            "Matrícula ${student.term}",
+                            "Matrícula $displayTerm",
                             if (uiState.profileMode == StudentProfileMode.SIN_MATRICULA) "Sin vigencia" else "Vigente",
                         )
                     }

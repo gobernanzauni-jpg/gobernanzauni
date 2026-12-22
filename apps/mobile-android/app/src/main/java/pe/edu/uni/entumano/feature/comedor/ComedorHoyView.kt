@@ -71,7 +71,9 @@ fun ComedorHoyView(
 ) {
     val c = UniTheme.colors
     val meal = uiState.selectedMeal
+    val liveSvc = uiState.serviceForMeal(meal)
     val nutrition = UniMockRepository.mealNutrition.getValue(meal)
+    val displayCode = uiState.studentCode.ifBlank { UniMockRepository.student.code }
     var showCodeModal by remember { mutableStateOf(false) }
     var scheduleExpanded by remember { mutableStateOf(false) }
 
@@ -123,7 +125,7 @@ fun ComedorHoyView(
                         )
                     }
                     UniBadgePill(
-                        text = "${nutrition.totalKcal} kcal",
+                        text = "${liveSvc?.menu?.energia?.toInt() ?: nutrition.totalKcal} kcal",
                         containerColor = c.goldSoft,
                         contentColor = c.goldAccent,
                     )
@@ -289,19 +291,19 @@ fun ComedorHoyView(
                 )
                 Spacer(Modifier.height(18.dp))
                 UniVectorQrCode(
-                    seed = "UNI-DESAYUNO-${UniMockRepository.student.code}",
+                    seed = "UNI-DESAYUNO-$displayCode-${uiState.liveComedorHoy?.fecha ?: "hoy"}",
                     modifier = Modifier.size(170.dp),
                 )
                 Spacer(Modifier.height(14.dp))
                 UniBarcodeView(
-                    code = UniMockRepository.student.code,
+                    code = displayCode,
                     modifier = Modifier
                         .fillMaxWidth(0.75f)
                         .height(44.dp),
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = UniMockRepository.student.code.toCharArray().joinToString(" "),
+                    text = displayCode.toCharArray().joinToString(" "),
                     style = MaterialTheme.typography.titleMedium,
                     color = c.textPrimary,
                 )

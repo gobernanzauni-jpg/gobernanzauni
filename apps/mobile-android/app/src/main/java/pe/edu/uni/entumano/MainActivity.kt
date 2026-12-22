@@ -71,6 +71,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import pe.edu.uni.entumano.data.remote.UniApiClient
 import pe.edu.uni.entumano.core.designsystem.UniEnTuManoTheme
 import pe.edu.uni.entumano.core.designsystem.UniPalette
 import pe.edu.uni.entumano.core.designsystem.UniTheme
@@ -122,6 +123,36 @@ fun UniEnTuManoApp() {
         }
     }
 
+    fun refreshLiveComedor(token: String? = uiState.authToken, period: String? = uiState.periodCode) {
+        if (token.isNullOrBlank()) return
+        scope.launch {
+            uiState = uiState.copy(isComedorLoading = true)
+            val hoyRes = UniApiClient.getComedorHoy(token, period)
+            val asistRes = UniApiClient.getMiAsistencia(token, period)
+            var next = uiState.copy(isComedorLoading = false)
+            if (hoyRes.ok && hoyRes.data != null) {
+                next = next.copy(liveComedorHoy = hoyRes.data)
+                val activeMealSvc = next.serviceForMeal(next.selectedMeal)
+                val liveT = activeMealSvc?.ticket
+                next = next.copy(
+                    reservation = liveT?.let {
+                        TicketReservation(
+                            area = it.idArea,
+                            slotNumber = it.turnoNumero,
+                            timeRange = it.timeRange,
+                            meal = next.selectedMeal,
+                            isCanceled = it.idEstado == 8,
+                        )
+                    }
+                )
+            }
+            if (asistRes.ok && asistRes.data != null) {
+                next = next.copy(liveAsistencia = asistRes.data, absencesCount = asistRes.data.faltas)
+            }
+            uiState = next
+        }
+    }
+
     fun openService(service: ActiveServiceView) {
         if (uiState.profileMode == StudentProfileMode.SIN_MATRICULA) {
             notify("Matrícula sin vigencia para acceder a este servicio.")
@@ -135,12 +166,24 @@ fun UniEnTuManoApp() {
 
         if (!uiState.isLoggedIn) {
             LoginScreen(
-                onAuthenticated = {
+                onAuthenticated = { session ->
                     uiState = uiState.copy(
                         isLoggedIn = true,
+                        authToken = session.token,
+                        periodCode = session.periodCode,
+                        profileMode = session.profileMode,
+                        studentCode = session.student.codAlumno,
+                        studentFullName = session.student.fullName,
+                        studentFirstName = session.student.nombre,
+                        studentFaculty = session.student.facultadAbreviatura,
+                        studentSpecialty = session.student.especialidad,
+                        studentEmail = session.student.email.orEmpty(),
+                        studentInitials = session.student.initials,
+                        reservation = null,
                         activeMainTab = MainShellTab.INICIO,
                         activeService = ActiveServiceView.NONE,
                     )
+                    refreshLiveComedor(session.token, session.periodCode)
                 },
             )
         } else {
@@ -158,8 +201,22 @@ fun UniEnTuManoApp() {
                     }
 
                     FullScreenOverlay.SACAR_TURNO -> {
+                        val liveMealSvc = uiState.serviceForMeal(uiState.selectedMeal)
                         SacarTurnoScreen(
                             onBack = { overlay = FullScreenOverlay.NONE },
+                            authToken = uiState.authToken,
+                            idProgramacion = liveMealSvc?.idProgramacion,
+                            serviceName = liveMealSvc?.nombreServicio ?: uiState.selectedMeal.label,
+                            fechaLabel = uiState.liveComedorHoy?.fecha ?: "Hoy",
+                            onLiveReservationConfirmed = { areaLabel, timeRange ->
+                                overlay = FullScreenOverlay.NONE
+                                uiState = uiState.copy(
+                                    activeService = ActiveServiceView.COMEDOR,
+                                    activeComedorTab = ComedorSubTab.MI_TICKET,
+                                )
+                                refreshLiveComedor()
+                                notify("Reserva confirmada: Área $areaLabel · $timeRange")
+                            },
                             onConfirmReservation = { area, slot ->
                                 uiState = uiState.copy(
                                     reservation = TicketReservation(
@@ -210,15 +267,44 @@ fun UniEnTuManoApp() {
                                                 notify("Horario cambiado a ${newSlot.timeRange}")
                                             }
                                         },
-                                        onCancelReservation = {
-                                            val current = uiState.reservation
-                                            if (current != null) {
-                                                uiState = uiState.copy(
-                                                    reservation = current.copy(isCanceled = true),
-                                                )
-                                                notify("Reserva cancelada. Cupo liberado al Turno Libre.")
+                                        onLiveChangeSlot = { ticketId, newAreaId, newTurnoId ->
+                                            val tok = uiState.authToken
+                                            if (!tok.isNullOrBlank()) {
+                                                scope.launch {
+                                                    val res = UniApiClient.changeTicketSlot(tok, ticketId, newAreaId, newTurnoId)
+                                                    if (res.ok) {
+                                                        refreshLiveComedor()
+                                                        notify("Turno cambiado. Tu QR anterior quedó inválido.")
+                                                    } else {
+                                                        notify(res.errorMessage ?: "No se pudo cambiar de turno.")
+                                                    }
+                                                }
                                             }
                                         },
+                                        onCancelReservation = {
+                                            val tok = uiState.authToken
+                                            val liveTicket = uiState.serviceForMeal(uiState.selectedMeal)?.ticket
+                                            if (!tok.isNullOrBlank() && liveTicket != null) {
+                                                scope.launch {
+                                                    val res = UniApiClient.cancelTicket(tok, liveTicket.id)
+                                                    if (res.ok) {
+                                                        refreshLiveComedor()
+                                                        notify("Reserva cancelada. Cupo liberado al Turno Libre.")
+                                                    } else {
+                                                        notify(res.errorMessage ?: "No se pudo cancelar.")
+                                                    }
+                                                }
+                                            } else {
+                                                val current = uiState.reservation
+                                                if (current != null) {
+                                                    uiState = uiState.copy(
+                                                        reservation = current.copy(isCanceled = true),
+                                                    )
+                                                    notify("Reserva cancelada. Cupo liberado al Turno Libre.")
+                                                }
+                                            }
+                                        },
+                                        onRefreshLive = { refreshLiveComedor() },
                                         onChangeAbsencesPreview = { count ->
                                             uiState = uiState.copy(absencesCount = count)
                                         },

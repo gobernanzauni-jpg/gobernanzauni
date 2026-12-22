@@ -95,7 +95,15 @@ fun PortalScreen(
     modifier: Modifier = Modifier,
 ) {
     val c = UniTheme.colors
-    val student = UniMockRepository.student
+    val mock = UniMockRepository.student
+    val displayCode = uiState.studentCode.ifBlank { mock.code }
+    val displayFirstName = uiState.studentFirstName.ifBlank { mock.firstName }
+    val displayFullName = uiState.studentFullName.ifBlank { mock.fullName }
+    val displayFaculty = uiState.studentFaculty.ifBlank { mock.faculty }
+    val displayEmail = uiState.studentEmail.ifBlank { mock.email }
+    val displayInitials = uiState.studentInitials.ifBlank { mock.initials }
+    val displayTerm = uiState.periodCode.ifBlank { "2026-I" }
+    val displaySubtitle = uiState.studentSpecialty.ifBlank { mock.cycle }
     var showProfileSheet by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -178,7 +186,7 @@ fun PortalScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = student.initials,
+                                        text = displayInitials,
                                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                         color = UniPalette.Guinda950,
                                     )
@@ -189,14 +197,14 @@ fun PortalScreen(
                         Spacer(Modifier.height(18.dp))
 
                         Text(
-                            text = "Buenos días, ${student.firstName}",
+                            text = "Buenos días, $displayFirstName",
                             style = MaterialTheme.typography.headlineLarge,
                             color = Color.White,
                         )
                         Spacer(Modifier.height(4.dp))
 
                         Text(
-                            text = "${student.faculty} · ${student.cycle} · ${student.code}",
+                            text = "$displayFaculty · $displayCode",
                             style = MaterialTheme.typography.bodyMedium,
                             color = Color.White.copy(alpha = 0.85f),
                         )
@@ -204,8 +212,8 @@ fun PortalScreen(
                         Spacer(Modifier.height(10.dp))
 
                         val badgeText = when (uiState.profileMode) {
-                            StudentProfileMode.ESTUDIANTE -> "Matrícula ${student.term} vigente"
-                            StudentProfileMode.RESIDENTE -> "Residente universitario · ${student.term}"
+                            StudentProfileMode.ESTUDIANTE -> "Matrícula $displayTerm vigente"
+                            StudentProfileMode.RESIDENTE -> "Residente universitario · $displayTerm"
                             StudentProfileMode.SIN_MATRICULA -> "Matrícula sin vigencia"
                         }
                         UniBadgePill(
@@ -290,9 +298,9 @@ fun PortalScreen(
                             )
                             Text(
                                 text = if (rectorAudio.isPlaying || rectorAudio.progress > 0f) {
-                                    "Inicio del ciclo ${student.term} · ${rectorAudio.timeLabel}"
+                                    "Inicio del ciclo $displayTerm · ${rectorAudio.timeLabel}"
                                 } else {
-                                    "Inicio del ciclo ${student.term} · audio de ${rectorAudio.durationLabel}"
+                                    "Inicio del ciclo $displayTerm · audio de ${rectorAudio.durationLabel}"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = c.textMuted,
@@ -511,19 +519,19 @@ fun PortalScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = student.initials,
+                            text = displayInitials,
                             style = MaterialTheme.typography.titleLarge,
                             color = Color.White,
                         )
                     }
                     Column {
                         Text(
-                            text = student.fullName,
+                            text = displayFullName,
                             style = MaterialTheme.typography.titleLarge,
                             color = c.textPrimary,
                         )
                         Text(
-                            text = student.email,
+                            text = displayEmail,
                             style = MaterialTheme.typography.bodyMedium,
                             color = c.textSecondary,
                         )
@@ -533,12 +541,12 @@ fun PortalScreen(
                 Spacer(Modifier.height(16.dp))
 
                 UniTonalCard(modifier = Modifier.fillMaxWidth()) {
-                    ProfileInfoRow("Código", student.code)
+                    ProfileInfoRow("Código", displayCode)
                     Spacer(Modifier.height(6.dp))
-                    ProfileInfoRow("Facultad", "${student.faculty} · ${student.cycle}")
+                    ProfileInfoRow("Facultad", "$displayFaculty · $displaySubtitle")
                     Spacer(Modifier.height(6.dp))
                     ProfileInfoRow(
-                        "Matrícula ${student.term}",
+                        "Matrícula $displayTerm",
                         if (uiState.profileMode == StudentProfileMode.SIN_MATRICULA) "Sin vigencia" else "Vigente",
                     )
                 }

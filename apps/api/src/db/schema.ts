@@ -217,9 +217,7 @@ export const paseLibre = pgTable('pase_libre', {
   motivo: varchar('motivo').notNull(),
   fechaPaseLibre: timestamp('fecha_pase_libre', { mode: 'string' }).notNull(),
   diasSemana: varchar('dias_semana'),
-  idArea: integer('id_area')
-    .notNull()
-    .references(() => areaRecepcion.id),
+  idArea: integer('id_area').references(() => areaRecepcion.id),
   idTipoServicio: integer('id_tipo_servicio')
     .notNull()
     .references(() => tipoServicio.id),

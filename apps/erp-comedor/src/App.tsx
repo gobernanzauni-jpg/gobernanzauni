@@ -23,6 +23,7 @@ const TiposServicio = lazy(() =>
   }))
 );
 const Servicios = lazy(() => import("./pages/Servicios"));
+const PoliticasComedor = lazy(() => import("./pages/PoliticasComedor"));
 const AreasTiposServicio = lazy(() => import("./pages/AreasTiposServicio"));
 const CambioContrasena = lazy(() => import("./pages/CambioContrasena"));
 const HistorialTickets = lazy(() => import("./pages/HistorialTickets"));
@@ -98,6 +99,7 @@ const App = () => {
 
         {/* Rutas para ambos roles */}
         <Route path="servicios" element={<Servicios />} />
+        <Route path="politicas-comedor" element={<PoliticasComedor />} />
         <Route path="recepcion-alumnos" element={<RecepcionAlumnos />} />
         <Route path="registro-alumnos" element={<RegistroAlumnos />} />
         <Route path="historial-tickets" element={<HistorialTickets />} />

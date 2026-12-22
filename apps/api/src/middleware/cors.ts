@@ -32,7 +32,7 @@ export function createCorsMiddleware(): MiddlewareHandler {
       return patterns.some((p) => matchesOriginPattern(origin, p)) ? origin : '';
     },
     allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'OPTIONS'],
-    allowHeaders: ['Authorization', 'Content-Type', 'Accept', 'X-Requested-With'],
+    allowHeaders: ['Authorization', 'Content-Type', 'Accept', 'X-Requested-With', 'Idempotency-Key', 'X-Device-Id'],
     credentials: true,
     maxAge: 3600,
   });

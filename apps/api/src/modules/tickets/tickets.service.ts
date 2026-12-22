@@ -316,12 +316,15 @@ async function resolveActiveSancion(
   codAlumno: string,
   sqlClient: SqlLike,
 ): Promise<{ fechaFinal: string; descripcion: string } | null> {
+  const hoy = todayLima();
   const [row] = await sqlClient`
     SELECT TO_CHAR(s.fecha_final, 'YYYY-MM-DD') AS "fechaFinal", s.descripcion
     FROM public.sanciones s
     JOIN public.estado_sanciones es ON es.id = s.id_estado
     WHERE UPPER(s.cod_alumno) = ${codAlumno.toUpperCase()}
       AND LOWER(es.estado) = 'activa'
+      AND s.fecha_inicial <= ${hoy}::date
+      AND s.fecha_final >= ${hoy}::date
     ORDER BY s.fecha_final DESC, s.id DESC
     LIMIT 1
   `;
@@ -340,10 +343,10 @@ async function resolverPaseLibreVigente(
   sqlClient: SqlLike,
 ): Promise<{ id: number; idArea: number; diasSemana: string | null } | null> {
   const [row] = await sqlClient`
-    SELECT id, id_area AS "idArea", dias_semana AS "diasSemana"
+    SELECT id, COALESCE(id_area, ${idArea}) AS "idArea", dias_semana AS "diasSemana"
     FROM public.pase_libre
     WHERE UPPER(cod_alumno) = ${codAlumno.toUpperCase()}
-      AND id_area = ${idArea}
+      AND (id_area = ${idArea} OR id_area IS NULL)
       AND id_tipo_servicio = ${idTipoServicio}
     LIMIT 1
   `;
@@ -678,17 +681,6 @@ export async function procesarIngresoAlumno(
       if (plAlt) return gestionPaseLibre(alumno, prog, plAlt.idArea, ESTADO_PL_CONSUMIDO, tx);
 
       if (ticketDelDia) {
-        if (ticketDelDia.modalidad.toUpperCase() === 'VIRTUAL' && ticketDelDia.idEstado === ESTADO_SIN_CONSUMIR) {
-          await tx`UPDATE public.ticket_alumno SET id_estado = ${ESTADO_NO_REGISTRADO} WHERE id = ${ticketDelDia.id}`;
-          await guardarHistorial(ticketDelDia.id, ESTADO_NO_REGISTRADO, ticketDelDia.idArea, tx);
-          const refreshed = await fetchTicketByProgAndAlumno(prog.id, alumno.id, null, tx);
-          return {
-            mensaje: 'Ticket virtual invalidado (No registrado). El alumno no consumió su ración virtual.',
-            ticket_alumno: formatTicketSummary(refreshed),
-            codigo_ingreso: 0,
-            alumno: alumnoResp,
-          };
-        }
         const updated = await consumeTicketAndRecord(ticketDelDia, ESTADO_CONSUMIDO, request.idArea, prog.id, true, tx);
         return { mensaje: 'Ingreso Exitoso (Primer Consumo)', ticket_alumno: formatTicketSummary(updated), codigo_ingreso: 1, alumno: alumnoResp };
       }

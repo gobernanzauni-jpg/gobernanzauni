@@ -24,7 +24,6 @@ export function getSql(): Sql {
     prepare: false,
     fetch_types: false,
     max: 5,
-    max_pipeline: 0,
     idle_timeout: 20,
     connect_timeout: 10,
   };

@@ -48,25 +48,29 @@ import pe.edu.uni.entumano.core.ui.UniElevatedCard
 import pe.edu.uni.entumano.core.ui.UniScoreGauge
 import pe.edu.uni.entumano.core.ui.UniTonalCard
 import pe.edu.uni.entumano.data.mock.UniMockRepository
+import pe.edu.uni.entumano.data.remote.LiveAsistenciaDto
 
 @Composable
 fun MiAsistenciaView(
     absencesCount: Int,
     onChangeAbsencesPreview: (Int) -> Unit,
+    liveAsistencia: LiveAsistenciaDto? = null,
     modifier: Modifier = Modifier,
 ) {
     val c = UniTheme.colors
     var rulesExpanded by remember { mutableStateOf(false) }
 
-    val attended = 38
-    val canceled = 5
-    val totalReserved = attended + absencesCount
-    val attendancePct = ((attended.toFloat() / totalReserved.coerceAtLeast(1)) * 100).toInt()
+    val attended = liveAsistencia?.asistencias ?: 38
+    val canceled = liveAsistencia?.cancelados ?: 5
+    val effectiveAbsences = liveAsistencia?.faltas ?: absencesCount
+    val totalReserved = liveAsistencia?.totalReservas ?: (attended + effectiveAbsences)
+    val attendancePct = liveAsistencia?.attendancePct
+        ?: ((attended.toFloat() / totalReserved.coerceAtLeast(1)) * 100).toInt()
 
     val (levelTitle, levelSub, levelColor, levelSoft, levelText) = when {
         absencesCount == 0 -> LevelMeta(
             "Nivel sin inasistencias",
-            "No registras faltas injustificadas en el ciclo 2026-II.",
+            "No registras faltas injustificadas en el periodo ${liveAsistencia?.periodCode ?: "2026-I"}.",
             c.success,
             c.successSoft,
             c.successText,
@@ -153,7 +157,7 @@ fun MiAsistenciaView(
 
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "Ciclo 2026-II · 3 veces llegaste fuera de tu hora (no cuenta como falta).",
+                        text = "Periodo ${liveAsistencia?.periodCode ?: "2026-I"} · Registro informativo (no punitivo).",
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.78f),
                     )

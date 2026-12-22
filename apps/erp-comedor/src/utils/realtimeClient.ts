@@ -1,3 +1,5 @@
+import { getStoredToken } from './tokenStorage';
+
 export interface ProgramacionChannelHandlers<
   TUpdates = unknown,
   TRaciones = unknown,
@@ -17,7 +19,10 @@ function getApiBaseUrl(): string {
 
 function buildStreamUrl(topic: string): string {
   const base = getApiBaseUrl();
-  return `${base}/realtime/stream?topic=${encodeURIComponent(topic)}`;
+  const token = getStoredToken();
+  const params = new URLSearchParams({ topic });
+  if (token) params.set("token", token);
+  return `${base}/realtime/stream?${params.toString()}`;
 }
 
 /**

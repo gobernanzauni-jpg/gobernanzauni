@@ -16,16 +16,19 @@ function getJose(): Promise<JoseModule> {
   return josePromise;
 }
 
-export type UserRole = 'ADMINISTRADOR' | 'USUARIO';
+export type UserRole = 'ADMINISTRADOR' | 'USUARIO' | 'ESTUDIANTE';
 
 export interface AppJwtClaims extends JWTPayload {
   sub: string;
   rol: UserRole;
   nombre: string;
   apellido: string;
+  studentId?: number;
+  jti?: string;
 }
 
 const TOKEN_TTL_SECONDS = 8 * 60 * 60;
+const STUDENT_TOKEN_TTL_SECONDS = 24 * 60 * 60;
 
 function getSecretKey(): Uint8Array {
   return new TextEncoder().encode(getEnv().JWT_SECRET);
@@ -50,6 +53,31 @@ export async function signUserToken(user: {
     .setSubject(user.username)
     .setIssuedAt()
     .setExpirationTime(`${TOKEN_TTL_SECONDS}s`)
+    .sign(getSecretKey());
+}
+
+/**
+ * Signs an HS256 JWT for the student mobile app with single-session `jti`.
+ */
+export async function signStudentToken(student: {
+  studentId: number;
+  codAlumno: string;
+  nombre: string;
+  apellido: string;
+  jti: string;
+}): Promise<string> {
+  const { SignJWT } = await getJose();
+  return new SignJWT({
+    rol: 'ESTUDIANTE',
+    nombre: student.nombre,
+    apellido: student.apellido,
+    studentId: student.studentId,
+  })
+    .setProtectedHeader({ alg: 'HS256' })
+    .setSubject(student.codAlumno)
+    .setJti(student.jti)
+    .setIssuedAt()
+    .setExpirationTime(`${STUDENT_TOKEN_TTL_SECONDS}s`)
     .sign(getSecretKey());
 }
 

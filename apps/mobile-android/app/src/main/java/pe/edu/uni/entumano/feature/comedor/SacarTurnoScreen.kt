@@ -28,11 +28,19 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import pe.edu.uni.entumano.data.remote.LiveDisponibilidadDto
+import pe.edu.uni.entumano.data.remote.QueueStateDto
+import pe.edu.uni.entumano.data.remote.UniApiClient
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -62,14 +70,96 @@ private enum class TurnoStage { WAITING_ROOM, SELECT_SLOT }
 fun SacarTurnoScreen(
     onBack: () -> Unit,
     onConfirmReservation: (area: Int, slot: ComedorSlot) -> Unit,
+    authToken: String? = null,
+    idProgramacion: Int? = null,
+    serviceName: String = "Almuerzo",
+    fechaLabel: String = "Hoy",
+    onLiveReservationConfirmed: (areaLabel: String, timeRange: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier,
 ) {
     val c = UniTheme.colors
-    var stage by remember { mutableStateOf(TurnoStage.SELECT_SLOT) }
+    val scope = rememberCoroutineScope()
+    val useLive = !authToken.isNullOrBlank() && idProgramacion != null && idProgramacion > 0
+
+    var stage by remember { mutableStateOf(if (useLive) TurnoStage.WAITING_ROOM else TurnoStage.SELECT_SLOT) }
     var selectedArea by remember { mutableIntStateOf(1) }
     var selectedSlotNumber by remember { mutableIntStateOf(5) }
+    var queueState by remember { mutableStateOf<QueueStateDto?>(null) }
+    var liveDisp by remember { mutableStateOf<LiveDisponibilidadDto?>(null) }
+    var liveAreaId by remember { mutableIntStateOf(1) }
+    var liveTurnoId by remember { mutableIntStateOf(0) }
+    var liveError by remember { mutableStateOf<String?>(null) }
+    var submitting by remember { mutableStateOf(false) }
 
-    val slots = UniMockRepository.lunchSlots
+    if (useLive) {
+        LaunchedEffect(authToken, idProgramacion) {
+            val entered = UniApiClient.enterWaitingRoom(authToken!!, idProgramacion!!)
+            if (entered.ok && entered.data != null) {
+                queueState = entered.data
+                if (entered.data.status == "ADMITTED") {
+                    stage = TurnoStage.SELECT_SLOT
+                    val d = UniApiClient.getDisponibilidad(authToken, idProgramacion)
+                    if (d.ok && d.data != null) {
+                        liveDisp = d.data
+                        val firstArea = d.data.areas.firstOrNull()
+                        if (firstArea != null) {
+                            liveAreaId = firstArea.idArea
+                            selectedArea = firstArea.idArea
+                            val firstAvail = firstArea.turnos.firstOrNull { it.available > 0 }
+                            if (firstAvail != null) {
+                                liveTurnoId = firstAvail.idTurnoProgramado
+                                selectedSlotNumber = firstAvail.numero
+                            }
+                        }
+                    }
+                }
+            } else {
+                liveError = entered.errorMessage
+            }
+        }
+
+        LaunchedEffect(stage, queueState?.status) {
+            while (stage == TurnoStage.WAITING_ROOM && queueState?.status == "WAITING") {
+                delay(3500)
+                val poll = UniApiClient.getWaitingRoomStatus(authToken!!, idProgramacion!!)
+                if (poll.ok && poll.data != null) {
+                    queueState = poll.data
+                    if (poll.data.status == "ADMITTED") {
+                        stage = TurnoStage.SELECT_SLOT
+                        val d = UniApiClient.getDisponibilidad(authToken, idProgramacion)
+                        if (d.ok && d.data != null) {
+                            liveDisp = d.data
+                            val firstArea = d.data.areas.firstOrNull()
+                            if (firstArea != null) {
+                                liveAreaId = firstArea.idArea
+                                selectedArea = firstArea.idArea
+                                val firstAvail = firstArea.turnos.firstOrNull { it.available > 0 }
+                                if (firstAvail != null) {
+                                    liveTurnoId = firstAvail.idTurnoProgramado
+                                    selectedSlotNumber = firstAvail.numero
+                                }
+                            }
+                        }
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    val liveAreaObj = liveDisp?.areas?.find { it.idArea == liveAreaId } ?: liveDisp?.areas?.firstOrNull()
+    val slots = if (useLive && liveAreaObj != null) {
+        liveAreaObj.turnos.map { t ->
+            ComedorSlot(
+                number = t.numero,
+                timeRange = t.timeRange,
+                availableA1 = t.available,
+                availableA2 = t.available,
+            )
+        }
+    } else {
+        UniMockRepository.lunchSlots
+    }
     val chosenSlot = slots.find { it.number == selectedSlotNumber }
 
     Column(
@@ -99,7 +189,7 @@ fun SacarTurnoScreen(
                         color = Color.White,
                     )
                     Text(
-                        text = "Almuerzo · Viernes 11 dic",
+                        text = "$serviceName · $fechaLabel",
                         style = MaterialTheme.typography.bodySmall,
                         color = UniPalette.Dorado200,
                     )
@@ -133,12 +223,14 @@ fun SacarTurnoScreen(
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "1,597",
+                                text = queueState?.position?.toString() ?: if (useLive) "…" else "1,597",
                                 style = TabularKpiStyle,
                                 color = Color.White,
                             )
                             Text(
-                                text = "Espera estimada ≈ 16 min",
+                                text = liveError
+                                    ?: queueState?.estimatedWaitSec?.let { "Espera estimada ≈ ${it}s" }
+                                    ?: "Esperando turno en ventana de ${queueState?.windowSize ?: 50}…",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = Color.White.copy(alpha = 0.85f),
                             )
@@ -161,9 +253,9 @@ fun SacarTurnoScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        QueueMetricBox("Entrada servidor", "07:00:02.528", Modifier.weight(1.3f))
-                        QueueMetricBox("Conectados", "10,500", Modifier.weight(1f))
-                        QueueMetricBox("Ventanas", "50", Modifier.weight(0.8f))
+                        QueueMetricBox("Activos", "${queueState?.activeCount ?: 0}", Modifier.weight(1.3f))
+                        QueueMetricBox("Conectados", "${queueState?.connectedCount ?: 0}", Modifier.weight(1f))
+                        QueueMetricBox("Ventana", "${queueState?.windowSize ?: 50}", Modifier.weight(0.8f))
                     }
                 }
 
@@ -183,13 +275,15 @@ fun SacarTurnoScreen(
                     }
                 }
 
-                item {
-                    UniPrimaryButton(
-                        text = "Simular mi turno ahora",
-                        icon = Icons.Rounded.Bolt,
-                        onClick = { stage = TurnoStage.SELECT_SLOT },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                if (!useLive) {
+                    item {
+                        UniPrimaryButton(
+                            text = "Simular mi turno ahora",
+                            icon = Icons.Rounded.Bolt,
+                            onClick = { stage = TurnoStage.SELECT_SLOT },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                 }
             }
         } else {
@@ -241,20 +335,40 @@ fun SacarTurnoScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        AreaSelectorCard(
-                            areaNumber = 1,
-                            available = 178,
-                            selected = selectedArea == 1,
-                            onClick = { selectedArea = 1 },
-                            modifier = Modifier.weight(1f),
-                        )
-                        AreaSelectorCard(
-                            areaNumber = 2,
-                            available = 321,
-                            selected = selectedArea == 2,
-                            onClick = { selectedArea = 2 },
-                            modifier = Modifier.weight(1f),
-                        )
+                        if (useLive && liveDisp != null && liveDisp!!.areas.isNotEmpty()) {
+                            liveDisp!!.areas.forEach { a ->
+                                AreaSelectorCard(
+                                    areaNumber = a.idArea,
+                                    available = a.totalAvailable,
+                                    selected = liveAreaId == a.idArea,
+                                    onClick = {
+                                        liveAreaId = a.idArea
+                                        selectedArea = a.idArea
+                                        val firstAvail = a.turnos.firstOrNull { it.available > 0 }
+                                        if (firstAvail != null) {
+                                            liveTurnoId = firstAvail.idTurnoProgramado
+                                            selectedSlotNumber = firstAvail.numero
+                                        }
+                                    },
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
+                        } else {
+                            AreaSelectorCard(
+                                areaNumber = 1,
+                                available = 178,
+                                selected = selectedArea == 1,
+                                onClick = { selectedArea = 1 },
+                                modifier = Modifier.weight(1f),
+                            )
+                            AreaSelectorCard(
+                                areaNumber = 2,
+                                available = 321,
+                                selected = selectedArea == 2,
+                                onClick = { selectedArea = 2 },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
                     }
                 }
 
@@ -281,7 +395,16 @@ fun SacarTurnoScreen(
                                     remaining = remaining,
                                     selected = isSelected,
                                     soldOut = soldOut,
-                                    onClick = { if (!soldOut) selectedSlotNumber = slot.number },
+                                    onClick = {
+                                        if (!soldOut) {
+                                            selectedSlotNumber = slot.number
+                                            if (useLive && liveAreaObj != null) {
+                                                liveAreaObj.turnos.find { it.numero == slot.number }?.let {
+                                                    liveTurnoId = it.idTurnoProgramado
+                                                }
+                                            }
+                                        }
+                                    },
                                     modifier = Modifier.weight(1f),
                                 )
                             }
@@ -320,10 +443,32 @@ fun SacarTurnoScreen(
                         )
                     }
                     UniPrimaryButton(
-                        text = "Confirmar",
-                        enabled = canConfirm,
+                        text = if (submitting) "Confirmando…" else "Confirmar",
+                        enabled = canConfirm && !submitting,
                         onClick = {
-                            if (chosenSlot != null) {
+                            if (chosenSlot == null) return@UniPrimaryButton
+                            if (useLive && queueState?.leaseToken != null && liveTurnoId > 0) {
+                                submitting = true
+                                liveError = null
+                                scope.launch {
+                                    val res = UniApiClient.reserveTicket(
+                                        token = authToken!!,
+                                        idProgramacion = idProgramacion!!,
+                                        idArea = liveAreaId,
+                                        idTurnoProgramado = liveTurnoId,
+                                        leaseToken = queueState!!.leaseToken!!,
+                                    )
+                                    submitting = false
+                                    if (res.ok && res.data != null) {
+                                        onLiveReservationConfirmed(
+                                            res.data.optString("areaNombre", "$liveAreaId"),
+                                            res.data.optString("timeRange", chosenSlot.timeRange),
+                                        )
+                                    } else {
+                                        liveError = res.errorMessage ?: "No se pudo reservar."
+                                    }
+                                }
+                            } else {
                                 onConfirmReservation(selectedArea, chosenSlot)
                             }
                         },

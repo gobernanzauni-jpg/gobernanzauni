@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { Hono } from 'hono';
 import { streamSSE } from 'hono/streaming';
+import { verifyUserToken } from './jwt.js';
 
 export interface ProgramacionRealtimeEnvelope<T> {
   idProgramacion: number;
@@ -87,10 +88,26 @@ export const realtimeRoutes = new Hono();
  * GET /api/realtime/stream?topic=chat|programacion:<id>
  * Server-Sent Events stream consumed by the ERP frontend (EventSource).
  */
-realtimeRoutes.get('/stream', (c) => {
+realtimeRoutes.get('/stream', async (c) => {
   const topic = c.req.query('topic') ?? '';
   if (!ALLOWED_TOPIC_RE.test(topic)) {
     return c.json({ message: 'Canal de tiempo real inválido.', code: 'INVALID_TOPIC' }, 400);
+  }
+
+  const authHeader = c.req.header('Authorization');
+  const token =
+    c.req.query('token') ||
+    (authHeader?.startsWith('Bearer ') ? authHeader.slice(7).trim() : '');
+  if (!token) {
+    return c.json({ message: 'Token requerido para tiempo real.', code: 'TOKEN_MISSING' }, 401);
+  }
+  try {
+    const claims = await verifyUserToken(token);
+    if (topic === 'chat' && claims.rol === 'ESTUDIANTE') {
+      return c.json({ message: 'Canal no autorizado para estudiantes.', code: 'FORBIDDEN' }, 403);
+    }
+  } catch {
+    return c.json({ message: 'Token inválido o expirado.', code: 'TOKEN_INVALID' }, 401);
   }
 
   return streamSSE(c, async (stream) => {

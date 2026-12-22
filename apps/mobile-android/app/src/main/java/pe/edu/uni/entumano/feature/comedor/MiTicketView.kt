@@ -54,7 +54,10 @@ import pe.edu.uni.entumano.core.ui.UniVectorQrCode
 import pe.edu.uni.entumano.data.mock.ComedorSlot
 import pe.edu.uni.entumano.data.mock.StudentProfileMode
 import pe.edu.uni.entumano.data.mock.UniMockRepository
+import pe.edu.uni.entumano.data.remote.LiveDisponibilidadDto
+import pe.edu.uni.entumano.data.remote.UniApiClient
 import pe.edu.uni.entumano.ui.UniAppUiState
+import androidx.compose.runtime.LaunchedEffect
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,15 +65,29 @@ fun MiTicketView(
     uiState: UniAppUiState,
     onToggleBrightness: () -> Unit,
     onChangeSlot: (ComedorSlot) -> Unit,
+    onLiveChangeSlot: (ticketId: Int, newAreaId: Int, newTurnoProgramadoId: Int) -> Unit = { _, _, _ -> },
     onCancelReservation: () -> Unit,
     onOpenSacarTurno: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = UniTheme.colors
+    val liveSvc = uiState.serviceForMeal(uiState.selectedMeal)
+    val liveTicket = liveSvc?.ticket
+    val isLive = uiState.authToken != null && liveSvc != null
     val reservation = uiState.reservation
-    val student = UniMockRepository.student
+    val displayCode = uiState.studentCode.ifBlank { UniMockRepository.student.code }
+    val displayFullName = uiState.studentFullName.ifBlank { UniMockRepository.student.fullName }
+    val displayFaculty = uiState.studentFaculty.ifBlank { UniMockRepository.student.faculty }
     var showChangeSheet by remember { mutableStateOf(false) }
     var showCancelSheet by remember { mutableStateOf(false) }
+    var liveDispForChange by remember { mutableStateOf<LiveDisponibilidadDto?>(null) }
+
+    LaunchedEffect(showChangeSheet, isLive, liveSvc?.idProgramacion) {
+        if (showChangeSheet && isLive && liveSvc != null && !uiState.authToken.isNullOrBlank()) {
+            val d = UniApiClient.getDisponibilidad(uiState.authToken, liveSvc.idProgramacion)
+            if (d.ok) liveDispForChange = d.data
+        }
+    }
 
     LazyColumn(
         modifier = modifier,
@@ -185,12 +202,12 @@ fun MiTicketView(
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = "${reservation.timeRange} · Turno ${reservation.slotNumber} (15 min)",
+                            text = "${liveTicket?.timeRange ?: reservation.timeRange} · Turno ${liveTicket?.turnoNumero ?: reservation.slotNumber}",
                             style = MaterialTheme.typography.titleMedium,
                             color = ticketPrimaryText,
                         )
                         Text(
-                            text = "${student.fullName} · ${student.faculty}",
+                            text = "$displayFullName · $displayFaculty",
                             style = MaterialTheme.typography.bodySmall,
                             color = ticketSecondaryText,
                         )
@@ -206,7 +223,7 @@ fun MiTicketView(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         UniVectorQrCode(
-                            seed = "UNI-COMEDOR-${student.code}-A${reservation.area}-T${reservation.slotNumber}",
+                            seed = liveTicket?.qrToken ?: "UNI-COMEDOR-$displayCode-A${reservation.area}-T${reservation.slotNumber}",
                             modifier = Modifier.size(164.dp),
                         )
                         Spacer(Modifier.height(14.dp))
@@ -217,7 +234,7 @@ fun MiTicketView(
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                         ) {
                             UniBarcodeView(
-                                code = student.code,
+                                code = displayCode,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(38.dp),
@@ -225,7 +242,7 @@ fun MiTicketView(
                         }
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = student.code.toCharArray().joinToString(" "),
+                            text = displayCode.toCharArray().joinToString(" "),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = ticketPrimaryText,
                         )
@@ -255,23 +272,25 @@ fun MiTicketView(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                    val canChangeNow = if (isLive) liveSvc?.canChange == true else true
+                    val canCancelNow = if (isLive) liveSvc?.canCancel == true else true
                     UniSecondaryButton(
                         text = "Cambiar horario",
                         icon = Icons.Rounded.SwapHoriz,
-                        onClick = { showChangeSheet = true },
+                        onClick = { if (canChangeNow) showChangeSheet = true },
                         modifier = Modifier.weight(1f),
                     )
                     UniSecondaryButton(
                         text = "Cancelar",
                         icon = Icons.Rounded.Cancel,
                         contentColor = c.danger,
-                        onClick = { showCancelSheet = true },
+                        onClick = { if (canCancelNow) showCancelSheet = true },
                         modifier = Modifier.weight(0.85f),
                     )
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "Puedes cambiar o cancelar sin falta hasta las 11:00; tu cupo se libera para Turno Libre.",
+                    text = "Puedes cambiar (máx. 1 vez, según stock de área/turno) o cancelar dentro de la ventana configurada; si cancelas, tu cupo pasa a Turno Libre y no podrás volver a reservar hoy.",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.textMuted,
                 )
@@ -279,13 +298,40 @@ fun MiTicketView(
         }
     }
 
-    // Properly filtered bottom sheet (fixes web mockup bug where sold-out slots were still shown)
+    // Properly filtered bottom sheet (supports switching across ANY area & slot with live stock)
     if (showChangeSheet && reservation != null) {
+        data class ChangeOption(
+            val areaId: Int,
+            val areaLabel: String,
+            val turnoId: Int,
+            val slotNumber: Int,
+            val timeRange: String,
+            val stock: Int,
+        )
+        val liveOptions = if (isLive && liveTicket != null && liveDispForChange != null) {
+            liveDispForChange!!.areas.flatMap { area ->
+                area.turnos.filter { t ->
+                    t.available > 0 && !(area.idArea == liveTicket.idArea && t.idTurnoProgramado == liveTicket.idTurnoProgramado)
+                }.map { t ->
+                    ChangeOption(area.idArea, area.areaNombre, t.idTurnoProgramado, t.numero, t.timeRange, t.available)
+                }
+            }
+        } else {
+            emptyList()
+        }
         val availableSlots = UniMockRepository.lunchSlots.filter { slot ->
             val stock = if (reservation.area == 1) slot.availableA1 else slot.availableA2
             stock > 0 && slot.number != reservation.slotNumber
         }
-        var pickedSlotNumber by remember { mutableIntStateOf(availableSlots.firstOrNull()?.number ?: -1) }
+        val options = if (liveOptions.isNotEmpty()) {
+            liveOptions
+        } else {
+            availableSlots.map { s ->
+                val stock = if (reservation.area == 1) s.availableA1 else s.availableA2
+                ChangeOption(reservation.area, "${reservation.area}", s.number, s.number, s.timeRange, stock)
+            }
+        }
+        var pickedIdx by remember(options.size) { mutableIntStateOf(if (options.isNotEmpty()) 0 else -1) }
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
         ModalBottomSheet(
@@ -301,23 +347,22 @@ fun MiTicketView(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "Cambiar mi horario · Área ${reservation.area}",
+                    text = "Cambiar área y horario (máx. 1 vez)",
                     style = MaterialTheme.typography.headlineMedium,
                     color = c.textPrimary,
                 )
                 Text(
-                    text = "Solo se muestran turnos con cupo disponible en vivo.",
+                    text = "Solo se muestran áreas y turnos con cupo disponible en vivo. Tu QR anterior quedará inválido.",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.textSecondary,
                 )
 
-                availableSlots.forEach { slot ->
-                    val stock = if (reservation.area == 1) slot.availableA1 else slot.availableA2
-                    val selected = slot.number == pickedSlotNumber
+                options.take(10).forEachIndexed { idx, opt ->
+                    val selected = idx == pickedIdx
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { pickedSlotNumber = slot.number },
+                            .clickable { pickedIdx = idx },
                         shape = RoundedCornerShape(14.dp),
                         color = if (selected) c.guindaTint else c.cardTonal,
                         border = BorderStroke(
@@ -332,12 +377,12 @@ fun MiTicketView(
                         ) {
                             Column {
                                 Text(
-                                    text = "Turno ${slot.number} · ${slot.timeRange}",
+                                    text = "Área ${opt.areaLabel} · Turno ${opt.slotNumber} (${opt.timeRange})",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = if (selected) c.guindaPrimary else c.textPrimary,
                                 )
                                 Text(
-                                    text = "$stock cupos disponibles",
+                                    text = "${opt.stock} cupos disponibles",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = c.textSecondary,
                                 )
@@ -352,9 +397,14 @@ fun MiTicketView(
                 Spacer(Modifier.height(4.dp))
                 UniPrimaryButton(
                     text = "Confirmar cambio",
-                    enabled = pickedSlotNumber != -1,
+                    enabled = pickedIdx in options.indices,
                     onClick = {
-                        availableSlots.find { it.number == pickedSlotNumber }?.let(onChangeSlot)
+                        val opt = options.getOrNull(pickedIdx) ?: return@UniPrimaryButton
+                        if (isLive && liveTicket != null && liveOptions.isNotEmpty()) {
+                            onLiveChangeSlot(liveTicket.id, opt.areaId, opt.turnoId)
+                        } else {
+                            availableSlots.find { it.number == opt.slotNumber }?.let(onChangeSlot)
+                        }
                         showChangeSheet = false
                     },
                     modifier = Modifier.fillMaxWidth(),

@@ -223,9 +223,9 @@ describe('Ticket entry & emission state transitions', () => {
     expect(ops).toEqual([`ticket->${ESTADO_CONSUMIDO}`, `hist->${ESTADO_CONSUMIDO}`, 'reducirRaciones']);
   });
 
-  it('invalidates unconsumed VIRTUAL ticket in Caso 3 (Opcional ON) without incrementing rations', async () => {
+  it('consumes unconsumed VIRTUAL ticket in Caso 3 (Opcional ON) instead of invalidating it', async () => {
     const ops: string[] = [];
-    const mockSql = createMockSql((query) => {
+    const mockSql = createMockSql((query, values) => {
       if (query.includes('FROM public.programacion_servicio ps')) {
         return [{ id: 100, idTipoServicio: 2, tipoServicioNombre: 'Almuerzo', fechaProgramacion: '2026-06-15', racionesPresencial: 50, racionesDisponLibre: 0 }];
       }
@@ -245,8 +245,8 @@ describe('Ticket entry & emission state transitions', () => {
       if (query.includes('FROM public.sanciones s')) return [];
       if (query.includes('FROM public.pase_libre')) return [];
       if (query.includes('JOIN public.turno_programado tp')) return [{ cant_programado: 10, cant_pase_libre: 0, cant_recepcion: 0, tp_id: 20, numero: 1, hora_inicio: '12:00', hora_fin: '13:00' }];
-      if (query.includes('UPDATE public.ticket_alumno SET id_estado')) {
-        ops.push(`invalidate->${ESTADO_NO_REGISTRADO}`);
+      if (query.includes('UPDATE public.ticket_alumno')) {
+        ops.push(`update->${values[1]}`);
         return [];
       }
       if (query.includes('INSERT INTO public.historial_ticket')) {
@@ -254,7 +254,7 @@ describe('Ticket entry & emission state transitions', () => {
         return [];
       }
       if (query.includes('UPDATE public.racion')) {
-        ops.push('SHOULD_NOT_TOUCH_RACION');
+        ops.push('racion_inc');
         return [{ id: 1 }];
       }
       return [];
@@ -272,9 +272,9 @@ describe('Ticket entry & emission state transitions', () => {
       mockSql,
     );
 
-    expect(res.codigo_ingreso).toBe(0);
-    expect(res.mensaje).toContain('Ticket virtual invalidado');
-    expect(ops).toEqual([`invalidate->${ESTADO_NO_REGISTRADO}`, 'hist']);
+    expect(res.codigo_ingreso).toBe(1);
+    expect(res.mensaje).toContain('Ingreso Exitoso');
+    expect(ops).toEqual([`update->${ESTADO_CONSUMIDO}`, 'hist', 'racion_inc']);
   });
 
   it('allows PL claim in Caso 1 when no ticket exists and PL applies on date', async () => {

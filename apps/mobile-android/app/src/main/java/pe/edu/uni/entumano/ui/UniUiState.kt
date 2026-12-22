@@ -4,6 +4,9 @@ import androidx.compose.runtime.Immutable
 import pe.edu.uni.entumano.data.mock.AvisoCategoria
 import pe.edu.uni.entumano.data.mock.ComedorMeal
 import pe.edu.uni.entumano.data.mock.StudentProfileMode
+import pe.edu.uni.entumano.data.remote.LiveAsistenciaDto
+import pe.edu.uni.entumano.data.remote.LiveComedorHoyDto
+import pe.edu.uni.entumano.data.remote.LiveComedorServicioDto
 
 enum class MainShellTab(val label: String) {
     INICIO("Inicio"),
@@ -40,6 +43,18 @@ data class TicketReservation(
 @Immutable
 data class UniAppUiState(
     val isLoggedIn: Boolean = false,
+    val authToken: String? = null,
+    val periodCode: String = "2026-I",
+    val studentCode: String = "",
+    val studentFullName: String = "",
+    val studentFirstName: String = "",
+    val studentFaculty: String = "",
+    val studentSpecialty: String = "",
+    val studentEmail: String = "",
+    val studentInitials: String = "U",
+    val liveComedorHoy: LiveComedorHoyDto? = null,
+    val liveAsistencia: LiveAsistenciaDto? = null,
+    val isComedorLoading: Boolean = false,
     val activeMainTab: MainShellTab = MainShellTab.INICIO,
     val activeService: ActiveServiceView = ActiveServiceView.NONE,
     val activeComedorTab: ComedorSubTab = ComedorSubTab.HOY,
@@ -62,4 +77,14 @@ data class UniAppUiState(
     val nightTicketBooked: Boolean = true,
     val scannerBrightBoost: Boolean = false,
     val forceDarkTheme: Boolean? = null,
-)
+) {
+    fun serviceForMeal(meal: ComedorMeal): LiveComedorServicioDto? {
+        val list = liveComedorHoy?.servicios ?: return null
+        val key = when (meal) {
+            ComedorMeal.DESAYUNO -> "desayuno"
+            ComedorMeal.ALMUERZO -> "almuerzo"
+            ComedorMeal.CENA -> "cena"
+        }
+        return list.firstOrNull { it.nombreServicio.lowercase().contains(key) }
+    }
+}

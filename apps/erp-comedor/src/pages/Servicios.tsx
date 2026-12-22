@@ -59,16 +59,29 @@ interface Programacion {
 }
 
 // ====== Utilidades ======
-const normalizarProgramizaciones = (data: any[]): Programacion[] =>
-  data.map((item) => ({
+const parseFechaLocal = (fecha?: string | null): Date | null => {
+  if (!fecha) return null;
+  const iso = /^\d{4}-\d{2}-\d{2}$/.test(fecha) ? `${fecha}T00:00:00` : fecha;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
+const formatFechaSegura = (fecha: string | null | undefined, pattern: string): string => {
+  const d = parseFechaLocal(fecha);
+  return d ? format(d, pattern) : "—";
+};
+
+const normalizarProgramizaciones = (data: unknown): Programacion[] => {
+  if (!Array.isArray(data)) return [];
+  return data.map((item: any) => ({
     id: item.id,
-    idTipoServicio: item.idTipoServicio ?? 0,
-    racionesPresencial: item.racionesPresencial,
-    racionesVirtual: item.racionesVirtual,
-    racionesProgLibre: item.racionesProgLibre,
-    racionesDisponLibre: item.racionesDisponLibre,
-    fechaProgramacion: item.fechaProgramacion,
-    fechaCreacion: item.fechaCreacion,
+    idTipoServicio: item.idTipoServicio ?? item.id_tipo_servicio ?? 0,
+    racionesPresencial: item.racionesPresencial ?? item.raciones_presencial ?? 0,
+    racionesVirtual: item.racionesVirtual ?? item.raciones_virtual ?? 0,
+    racionesProgLibre: item.racionesProgLibre ?? item.raciones_prog_libre ?? 0,
+    racionesDisponLibre: item.racionesDisponLibre ?? item.raciones_dispon_libre ?? 0,
+    fechaProgramacion: item.fechaProgramacion ?? item.fecha_programacion ?? "",
+    fechaCreacion: item.fechaCreacion ?? item.fecha_creacion ?? "",
     tipoServicio: item.tipoServicio?.nombre ?? item.tipoServicio ?? "Desconocido",
     nombrePlato: item.menu?.nombrePlato ?? item.nombrePlato ?? "",
     energia: item.menu?.energia ?? item.energia ?? 0,
@@ -77,6 +90,7 @@ const normalizarProgramizaciones = (data: any[]): Programacion[] =>
     carbohidratos: item.menu?.carbohidratos ?? item.carbohidratos ?? 0,
     turnos: item.turnos ?? [],
   }));
+};
 
 const buildDiff = (base: Programacion, cambios: Partial<Programacion>) =>
   Object.fromEntries(
@@ -119,8 +133,10 @@ function TipoServicioIcon({ tipo }: { tipo: string }) {
 // Badges de Estado con relleno tonal (StatusBadge §1.6) — mismos pares -100/-800 ya
 // usados en Historial de Tickets, sin tokens nuevos.
 function EstadoPill({ fecha }: { fecha: string }) {
-  const d = new Date(fecha + "T00:00:00");
+  const d = parseFechaLocal(fecha);
   const base = "inline-flex items-center whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-semibold";
+  if (!d)
+    return <span className={cn(base, "bg-surface-muted text-text-secondary")}>—</span>;
   if (isToday(d))
     return <span className={cn(base, "bg-green-100 text-green-800")}>Hoy</span>;
   if (isFuture(d))
@@ -191,13 +207,13 @@ export default function Servicios() {
 
   const cargarServicios = async () => {
     try {
-      const res = await axios.get("/programacion/obtenerTodos");
+      const res = await axios.get("/programacion/listar");
       const data = normalizarProgramizaciones(res.data);
       setServicios(
         data.sort(
           (a, b) =>
-            new Date(b.fechaCreacion).getTime() -
-            new Date(a.fechaCreacion).getTime()
+            (parseFechaLocal(b.fechaCreacion)?.getTime() ?? 0) -
+            (parseFechaLocal(a.fechaCreacion)?.getTime() ?? 0)
         )
       );
     } catch {
@@ -223,7 +239,9 @@ export default function Servicios() {
     }
 
     base = base.filter((s) => {
-      const d = new Date(s.fechaProgramacion + "T00:00:00");
+      const d = parseFechaLocal(s.fechaProgramacion);
+      if (tab === "todos") return true;
+      if (!d) return false;
       if (tab === "hoy") return isToday(d);
       if (tab === "proximos") return isFuture(d) && !isToday(d);
       if (tab === "pasados") return isPast(d) && !isToday(d);
@@ -340,7 +358,10 @@ export default function Servicios() {
 
   // ====== UI ======
   const fechasConProgramacion = new Set(
-    servicios.map((s) => format(new Date(s.fechaProgramacion), "yyyy-MM-dd"))
+    servicios
+      .map((s) => parseFechaLocal(s.fechaProgramacion))
+      .filter((d): d is Date => d !== null)
+      .map((d) => format(d, "yyyy-MM-dd"))
   );
 
   const changeTab = (t: "todos" | "hoy" | "proximos" | "pasados") => {
@@ -353,7 +374,7 @@ export default function Servicios() {
       key: "fechaCreacion",
       header: "Creación",
       className: "whitespace-nowrap text-text-primary font-medium",
-      accessor: (s) => format(new Date(s.fechaCreacion), "yyyy-MM-dd, hh:mm a"),
+      accessor: (s) => formatFechaSegura(s.fechaCreacion, "yyyy-MM-dd, hh:mm a"),
     },
     {
       key: "tipoServicio",
