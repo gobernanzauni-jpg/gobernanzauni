@@ -1,0 +1,222 @@
+package pe.edu.uni.entumano.feature.comedor
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRowDefaults.SecondaryIndicator
+import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import pe.edu.uni.entumano.core.designsystem.UniArchitecturalHero
+import pe.edu.uni.entumano.core.designsystem.UniPalette
+import pe.edu.uni.entumano.core.designsystem.UniTheme
+import pe.edu.uni.entumano.core.designsystem.uniCanvasTexture
+import pe.edu.uni.entumano.core.ui.UniBadgePill
+import pe.edu.uni.entumano.core.ui.UniGlassIconButton
+import pe.edu.uni.entumano.core.ui.UniPrimaryButton
+import pe.edu.uni.entumano.core.ui.UniTonalCard
+import pe.edu.uni.entumano.data.mock.ComedorMeal
+import pe.edu.uni.entumano.data.mock.ComedorSlot
+import pe.edu.uni.entumano.ui.ComedorSubTab
+import pe.edu.uni.entumano.ui.UniAppUiState
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ComedorShellScreen(
+    uiState: UniAppUiState,
+    onSelectSubTab: (ComedorSubTab) -> Unit,
+    onSelectMeal: (ComedorMeal) -> Unit,
+    onOpenSacarTurno: () -> Unit,
+    onToggleBrightness: () -> Unit,
+    onChangeSlot: (ComedorSlot) -> Unit,
+    onCancelReservation: () -> Unit,
+    onChangeAbsencesPreview: (Int) -> Unit,
+    onBackHome: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = UniTheme.colors
+    var showNotifications by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(c.canvas)
+            .uniCanvasTexture(c.isDark),
+    ) {
+        UniArchitecturalHero(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding(),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    UniGlassIconButton(
+                        icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Volver al inicio",
+                        onClick = onBackHome,
+                    )
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = "Comedor UNI",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = Color.White,
+                        )
+                        Text(
+                            text = "Viernes 11 de diciembre",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = UniPalette.Dorado200,
+                        )
+                    }
+                    UniGlassIconButton(
+                        icon = Icons.Rounded.Notifications,
+                        contentDescription = "Avisos de hoy",
+                        badgeCount = 3,
+                        onClick = { showNotifications = true },
+                    )
+                }
+
+                ScrollableTabRow(
+                    selectedTabIndex = ComedorSubTab.entries.indexOf(uiState.activeComedorTab),
+                    containerColor = Color.Transparent,
+                    contentColor = Color.White,
+                    edgePadding = 14.dp,
+                    divider = {},
+                    indicator = { tabPositions ->
+                        val idx = ComedorSubTab.entries.indexOf(uiState.activeComedorTab)
+                        if (idx in tabPositions.indices) {
+                            SecondaryIndicator(
+                                modifier = Modifier.tabIndicatorOffset(tabPositions[idx]),
+                                height = 3.dp,
+                                color = UniPalette.Dorado400,
+                            )
+                        }
+                    },
+                ) {
+                    ComedorSubTab.entries.forEach { tab ->
+                        val selected = tab == uiState.activeComedorTab
+                        Tab(
+                            selected = selected,
+                            onClick = { onSelectSubTab(tab) },
+                            text = {
+                                Text(
+                                    text = tab.label,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    ),
+                                    color = if (selected) Color.White else Color.White.copy(alpha = 0.70f),
+                                )
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
+        when (uiState.activeComedorTab) {
+            ComedorSubTab.HOY -> ComedorHoyView(
+                uiState = uiState,
+                onSelectMeal = onSelectMeal,
+                onOpenMenu = { onSelectSubTab(ComedorSubTab.MENU) },
+                onOpenSacarTurno = onOpenSacarTurno,
+                onOpenTicket = { onSelectSubTab(ComedorSubTab.MI_TICKET) },
+                modifier = Modifier.weight(1f),
+            )
+            ComedorSubTab.MENU -> MenuView(
+                selectedMeal = uiState.selectedMeal,
+                onSelectMeal = onSelectMeal,
+                modifier = Modifier.weight(1f),
+            )
+            ComedorSubTab.MI_TICKET -> MiTicketView(
+                uiState = uiState,
+                onToggleBrightness = onToggleBrightness,
+                onChangeSlot = onChangeSlot,
+                onCancelReservation = onCancelReservation,
+                onOpenSacarTurno = onOpenSacarTurno,
+                modifier = Modifier.weight(1f),
+            )
+            ComedorSubTab.MI_ASISTENCIA -> MiAsistenciaView(
+                absencesCount = uiState.absencesCount,
+                onChangeAbsencesPreview = onChangeAbsencesPreview,
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+
+    if (showNotifications) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { showNotifications = false },
+            sheetState = sheetState,
+            containerColor = c.cardElevated,
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Avisos del Comedor hoy",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = c.textPrimary,
+                )
+                NotificationAlertRow("06:50", "Sala de espera del Almuerzo habilitada desde las 06:50.")
+                NotificationAlertRow("11:00", "Límite para cancelar o cambiar turno de almuerzo sin falta.")
+                NotificationAlertRow("14:10", "Se activa Turno Libre si quedan raciones en Área 1 o Área 2.")
+                Spacer(Modifier.height(6.dp))
+                UniPrimaryButton(
+                    text = "Cerrar",
+                    onClick = { showNotifications = false },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotificationAlertRow(hour: String, message: String) {
+    val c = UniTheme.colors
+    UniTonalCard(cornerRadius = 14.dp, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            UniBadgePill(text = hour, containerColor = c.guindaTint, contentColor = c.guindaPrimary)
+            Text(text = message, style = MaterialTheme.typography.bodySmall, color = c.textSecondary)
+        }
+    }
+}

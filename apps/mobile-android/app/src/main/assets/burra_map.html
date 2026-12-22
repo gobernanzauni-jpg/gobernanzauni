@@ -1,0 +1,300 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <link rel="stylesheet" href="leaflet.css" />
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body, #map { width: 100%; height: 100%; background: #eae6df; overflow: hidden; font-family: system-ui, -apple-system, sans-serif; }
+    .leaflet-tile-pane { filter: saturate(0.65) brightness(1.04) contrast(0.96); }
+    .leaflet-control-attribution { font-size: 9px !important; background: rgba(255,255,255,0.72) !important; }
+    .pin-uni-wrap { background: none; border: none; }
+    .pin-uni {
+      display: flex; align-items: center; justify-content: center;
+      width: 42px; height: 24px; border-radius: 8px;
+      background: #7A1610; color: #fff; font-weight: 800; font-size: 12px; letter-spacing: 0.5px;
+      border: 2px solid #fff; box-shadow: 0 2px 8px rgba(0,0,0,0.35);
+    }
+    .rotulo-par {
+      padding: 3px 8px !important; border-radius: 8px !important;
+      background: #fff !important; color: #1d1716 !important;
+      font-weight: 700 !important; font-size: 11.5px !important;
+      border: 1.5px solid var(--c, #7A1610) !important;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.18) !important;
+    }
+    .flecha-ruta { background: none; border: none; }
+    .flecha-ruta i { display: block; }
+    .bus-lima { background: none; border: none; }
+    .bus-lima .rumbo {
+      position: absolute; left: 0; top: 0; width: 0; height: 0;
+    }
+    .bus-lima .cuerpo {
+      position: absolute; left: 0; top: 0;
+      width: 42px; height: 19px;
+      transform: translate(-50%, -50%);
+      filter: drop-shadow(0 2px 4px rgba(0,0,0,0.36));
+    }
+    .bus-lima.mio .cuerpo { width: 52px; height: 23px; }
+    .bus-lima .punta {
+      position: absolute; left: 26px; top: 0;
+      width: 13px; height: 13px;
+      transform: translate(-50%, -50%);
+    }
+    .bus-lima.mio .punta { left: 32px; width: 15px; height: 15px; }
+    .bus-tag {
+      position: absolute; left: 0; top: -25px;
+      transform: translateX(-50%);
+      padding: 2px 6px; border-radius: 6px;
+      background: #1d1716; color: #fff; font-size: 10px; font-weight: 700;
+      white-space: nowrap; box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+    }
+    .bus-lima.mio .bus-tag { background: #7A1610; border: 1px solid #D9AE43; }
+  </style>
+</head>
+<body>
+  <div id="map"></div>
+  <script src="leaflet.js"></script>
+  <script src="burra_geo.js"></script>
+  <script>
+    const ROUTE_META = {
+      'norte':         { color: '#2456c9', unit: 'U01', startOffset: 0.42 },
+      'puente-piedra': { color: '#7a3db8', unit: 'U02', startOffset: 0.62 },
+      'este':          { color: '#0e8299', unit: 'U03', startOffset: 0.56 },
+      'sur':           { color: '#c25e00', unit: 'U04', startOffset: 0.35 },
+      'huaycan':       { color: '#1d7d3e', unit: 'U05', startOffset: 0.48 },
+    };
+
+    const BUS_SVG = `
+      <i class="rumbo">
+        <svg class="cuerpo" viewBox="0 0 72 32">
+          <g stroke="#2b3340" stroke-width="1.6" stroke-linejoin="round">
+            <path d="M62 4.5c1-2.5 3-3.5 5.5-3.3M62 25.5c1 2.5 3 3.5 5.5 3.3" fill="none" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M13 3.2h8M46 3.2h8M13 26.8h8M46 26.8h8" stroke-width="3.4" stroke-linecap="round"/>
+            <rect x="2" y="8" width="65" height="22" rx="5" fill="#8f1d18"/>
+            <path d="M5 26.5h56" stroke="#2b3340" stroke-width="2.6"/>
+            <rect x="2" y="3" width="66" height="22" rx="5" fill="#fff"/>
+            <path d="M58 5.5h4.5c3 0 4.5 2 4.5 4.5v10c0 2.5-1.5 4.5-4.5 4.5H58c1.6-6 1.6-13 0-19Z" fill="#2b3340" stroke="none"/>
+            <path d="M62.5 8c1 4.5 1 9.5 0 14" fill="none" stroke="#7d8ea3" stroke-width="1.5"/>
+            <rect x="14" y="10.5" width="9" height="9" rx="1.5" fill="#e3e7ec" stroke-width="1.1"/>
+            <rect x="40" y="9.5" width="11" height="11" rx="1.5" fill="#e3e7ec" stroke-width="1.1"/>
+          </g>
+          <path d="M5.5 7v16" stroke="#7a1712" stroke-width="3" stroke-linecap="round"/>
+        </svg>
+        <svg class="punta" viewBox="0 0 14 14">
+          <path d="M1 1.5 13.5 7 1 12.5 4 7Z" fill="var(--c)" stroke="#fff" stroke-width="1.2" stroke-linejoin="round"/>
+        </svg>
+      </i>`;
+
+    const CHEVRON_SVG = '<svg viewBox="0 0 14 12" width="12" height="10"><path d="m2 1.5 4 4.5-4 4.5M7.5 1.5l4 4.5-4 4.5" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+    const LIMA_BOUNDS = [[-12.65, -77.45], [-11.45, -76.45]];
+    const map = L.map('map', {
+      zoomControl: false,
+      attributionControl: true,
+      minZoom: 10,
+      maxZoom: 18,
+      maxBounds: LIMA_BOUNDS,
+      maxBoundsViscosity: 1.0,
+    }).setView(window.UNI_POS || [-12.01795, -77.0509], 12.5);
+    map.attributionControl.setPrefix(false);
+
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 18,
+      attribution: '© OpenStreetMap',
+    }).addTo(map);
+
+    const routesLayer = L.layerGroup().addTo(map);
+    const arrowsLayer = L.layerGroup().addTo(map);
+    const stopsLayer = L.layerGroup().addTo(map);
+    const busesLayer = L.layerGroup().addTo(map);
+
+    L.marker(window.UNI_POS, {
+      zIndexOffset: 900,
+      icon: L.divIcon({
+        className: 'pin-uni-wrap',
+        html: '<div class="pin-uni">UNI</div>',
+        iconSize: [42, 24],
+        iconAnchor: [21, 12],
+      }),
+    }).addTo(map);
+
+    let activeRouteId = 'este';
+    let activeStopName = 'Los Postes';
+    const busMarkers = {};
+
+    function drawArrows(linea) {
+      arrowsLayer.clearLayers();
+      if (!linea || map.getZoom() < 11) return;
+      let rem = 40;
+      for (let i = 1; i < linea.length; i++) {
+        const a = map.latLngToLayerPoint(linea[i - 1]);
+        const b = map.latLngToLayerPoint(linea[i]);
+        const d = a.distanceTo(b);
+        for (; rem <= d; rem += 85) {
+          const t = rem / d;
+          const p = L.point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+          const deg = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+          L.marker(map.layerPointToLatLng(p), {
+            interactive: false,
+            zIndexOffset: -500,
+            icon: L.divIcon({
+              className: 'flecha-ruta',
+              html: `<i style="transform:translate(-50%,-50%) rotate(${deg}deg)">${CHEVRON_SVG}</i>`,
+              iconSize: [0, 0],
+            }),
+          }).addTo(arrowsLayer);
+        }
+        rem -= d;
+      }
+    }
+
+    function renderRoutes() {
+      routesLayer.clearLayers();
+      stopsLayer.clearLayers();
+
+      Object.entries(window.GEO).forEach(([rid, data]) => {
+        const meta = ROUTE_META[rid];
+        const isSel = rid === activeRouteId;
+        const linea = data.ida.linea;
+
+        L.polyline(linea, {
+          color: meta.color,
+          weight: isSel ? 7 : 3.5,
+          opacity: isSel ? 0.92 : 0.25,
+          lineCap: 'round',
+          lineJoin: 'round',
+        }).on('click', () => {
+          if (window.AndroidBridge) window.AndroidBridge.onRouteSelected(rid);
+        }).addTo(routesLayer);
+
+        if (isSel) {
+          L.polyline(linea, {
+            color: meta.color,
+            weight: 16,
+            opacity: 0.16,
+            lineCap: 'round',
+          }).addTo(routesLayer);
+
+          drawArrows(linea);
+
+          data.ida.paraderos.forEach(([name, lat, lon]) => {
+            const isMine = name === activeStopName;
+            const circle = L.circleMarker([lat, lon], {
+              radius: isMine ? 8 : 5,
+              color: '#ffffff',
+              weight: isMine ? 2.5 : 1.5,
+              fillColor: isMine ? '#7A1610' : meta.color,
+              fillOpacity: 1,
+            }).on('click', () => {
+              if (window.AndroidBridge) window.AndroidBridge.onStopSelected(name);
+            }).addTo(stopsLayer);
+
+            if (isMine) {
+              circle.bindTooltip(name, {
+                permanent: true,
+                direction: 'top',
+                offset: [0, -10],
+                className: 'rotulo-par',
+              }).openTooltip();
+              const el = circle.getTooltip()?.getElement();
+              if (el) el.style.setProperty('--c', meta.color);
+            }
+          });
+        }
+      });
+    }
+
+    function interpolateOnLine(linea, progress) {
+      if (!linea || linea.length < 2) return { lat: -12.01795, lon: -77.0509, deg: 0 };
+      const idxFloat = Math.max(0, Math.min(0.9999, progress)) * (linea.length - 1);
+      const i = Math.floor(idxFloat);
+      const t = idxFloat - i;
+      const a = linea[i];
+      const b = linea[Math.min(i + 1, linea.length - 1)];
+      const lat = a[0] + (b[0] - a[0]) * t;
+      const lon = a[1] + (b[1] - a[1]) * t;
+      const pA = map.latLngToLayerPoint(a);
+      const pB = map.latLngToLayerPoint(b);
+      const deg = Math.atan2(pB.y - pA.y, pB.x - pA.x) * 180 / Math.PI;
+      return { lat, lon, deg };
+    }
+
+    function updateBuses(elapsedSec) {
+      Object.entries(window.GEO).forEach(([rid, data]) => {
+        const meta = ROUTE_META[rid];
+        const isMine = rid === activeRouteId;
+        const speed = 0.012;
+        const prog = (meta.startOffset + elapsedSec * speed) % 1.0;
+        const pos = interpolateOnLine(data.ida.linea, prog);
+
+        let marker = busMarkers[rid];
+        if (!marker) {
+          marker = L.marker([pos.lat, pos.lon], {
+            zIndexOffset: isMine ? 1000 : 400,
+            icon: L.divIcon({
+              className: `bus-lima ${isMine ? 'mio' : ''}`,
+              html: `<div style="--c:${meta.color}">${BUS_SVG}<span class="bus-tag">${meta.unit}</span></div>`,
+              iconSize: [0, 0],
+            }),
+          }).on('click', () => {
+            if (window.AndroidBridge) window.AndroidBridge.onRouteSelected(rid);
+          }).addTo(busesLayer);
+          busMarkers[rid] = marker;
+        } else {
+          marker.setLatLng([pos.lat, pos.lon]);
+          marker.setZIndexOffset(isMine ? 1000 : 400);
+        }
+
+        const el = marker.getElement();
+        if (el) {
+          el.classList.toggle('mio', isMine);
+          const wrap = el.querySelector('div');
+          if (wrap) wrap.style.setProperty('--c', meta.color);
+          const rumbo = el.querySelector('.rumbo');
+          if (rumbo) rumbo.style.transform = `rotate(${pos.deg}deg)`;
+        }
+      });
+    }
+
+    window.setRouteState = function(rid, stopName, fitMap) {
+      activeRouteId = rid || 'este';
+      activeStopName = stopName || '';
+      renderRoutes();
+      updateBuses((Date.now() - startTs) / 1000);
+      if (fitMap && window.GEO[activeRouteId]) {
+        const bounds = L.latLngBounds(window.GEO[activeRouteId].ida.linea);
+        map.fitBounds(bounds, { paddingTopLeft: [28, 128], paddingBottomRight: [28, 250], maxZoom: 14 });
+      }
+    };
+
+    window.recenterRoute = function() {
+      if (window.GEO[activeRouteId]) {
+        const bounds = L.latLngBounds(window.GEO[activeRouteId].ida.linea);
+        map.fitBounds(bounds, { paddingTopLeft: [28, 128], paddingBottomRight: [28, 250], maxZoom: 14 });
+      }
+    };
+
+    window.zoomIn = () => map.zoomIn();
+    window.zoomOut = () => map.zoomOut();
+
+    map.on('zoomend', () => {
+      if (window.GEO[activeRouteId]) drawArrows(window.GEO[activeRouteId].ida.linea);
+    });
+
+    const startTs = Date.now();
+    window.setRouteState(activeRouteId, activeStopName, true);
+    setInterval(() => updateBuses((Date.now() - startTs) / 1000), 120);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => {
+        map.invalidateSize(false);
+      }).observe(document.getElementById('map'));
+    }
+    setTimeout(() => {
+      map.invalidateSize(false);
+      window.recenterRoute();
+    }, 300);
+  </script>
+</body>
+</html>
