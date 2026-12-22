@@ -34,10 +34,13 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +62,25 @@ import pe.edu.uni.entumano.data.mock.StudentProfileMode
 import pe.edu.uni.entumano.data.mock.UniMockRepository
 import pe.edu.uni.entumano.ui.UniAppUiState
 
+private fun parseHhmmToSeconds(raw: String?): Int? {
+    if (raw.isNullOrBlank()) return null
+    val parts = raw.trim().split(":")
+    if (parts.size < 2) return null
+    val h = parts[0].toIntOrNull() ?: return null
+    val m = parts[1].toIntOrNull() ?: return null
+    val s = parts.getOrNull(2)?.take(2)?.toIntOrNull() ?: 0
+    return h * 3600 + m * 60 + s
+}
+
+private fun formatCountdown(seconds: Int): String {
+    val safe = seconds.coerceAtLeast(0)
+    val h = safe / 3600
+    val m = (safe % 3600) / 60
+    val s = safe % 60
+    return if (h > 0) "${h} h ${m.toString().padStart(2, '0')} min"
+    else "${m.toString().padStart(2, '0')}:${s.toString().padStart(2, '0')}"
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ComedorHoyView(
@@ -74,6 +96,18 @@ fun ComedorHoyView(
     val liveSvc = uiState.serviceForMeal(meal)
     val nutrition = UniMockRepository.mealNutrition.getValue(meal)
     val displayCode = uiState.studentCode.ifBlank { UniMockRepository.student.code }
+    val livePolicy = liveSvc?.policy
+    val baseServerSec = parseHhmmToSeconds(uiState.liveComedorHoy?.serverTimeLima)
+    var elapsedSec by remember(uiState.liveComedorHoy?.serverTimeLima) { mutableIntStateOf(0) }
+    LaunchedEffect(uiState.liveComedorHoy?.serverTimeLima) {
+        if (baseServerSec != null) {
+            while (true) {
+                delay(1000)
+                elapsedSec += 1
+            }
+        }
+    }
+    val currentLimaSec = baseServerSec?.let { (it + elapsedSec) % 86_400 }
     var showCodeModal by remember { mutableStateOf(false) }
     var scheduleExpanded by remember { mutableStateOf(false) }
 
@@ -95,6 +129,7 @@ fun ComedorHoyView(
             MealHeroStatusCard(
                 uiState = uiState,
                 meal = meal,
+                currentLimaSec = currentLimaSec,
                 onShowBreakfastCode = { showCodeModal = true },
                 onEnterWaitingRoom = onOpenSacarTurno,
                 onViewTicket = onOpenTicket,
@@ -133,29 +168,58 @@ fun ComedorHoyView(
 
                 Spacer(Modifier.height(12.dp))
 
-                nutrition.dishes.forEachIndexed { index, dish ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = dish.kind,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = c.textMuted,
-                            modifier = Modifier.width(78.dp),
-                        )
-                        Text(
-                            text = dish.name,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = c.textPrimary,
-                            modifier = Modifier.weight(1f),
-                        )
+                val liveItems = liveSvc?.menu?.items.orEmpty()
+                if (liveItems.isNotEmpty()) {
+                    liveItems.forEachIndexed { index, dish ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = dish.tipo,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = c.textMuted,
+                                modifier = Modifier.width(78.dp),
+                            )
+                            Text(
+                                text = dish.nombre,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = c.textPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (index < liveItems.lastIndex) {
+                            HorizontalDivider(color = c.borderSubtle.copy(alpha = 0.45f))
+                        }
                     }
-                    if (index < nutrition.dishes.lastIndex) {
-                        HorizontalDivider(color = c.borderSubtle.copy(alpha = 0.45f))
+                } else {
+                    nutrition.dishes.forEachIndexed { index, dish ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = dish.kind,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = c.textMuted,
+                                modifier = Modifier.width(78.dp),
+                            )
+                            Text(
+                                text = dish.name,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = c.textPrimary,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (index < nutrition.dishes.lastIndex) {
+                            HorizontalDivider(color = c.borderSubtle.copy(alpha = 0.45f))
+                        }
                     }
                 }
 
@@ -208,7 +272,11 @@ fun ComedorHoyView(
                                 color = c.textPrimary,
                             )
                             Text(
-                                text = meal.scheduleHint,
+                                text = if (livePolicy != null) {
+                                    "Atención ${livePolicy.horaInicioServicio} – ${livePolicy.horaFinServicio}"
+                                } else {
+                                    meal.scheduleHint
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = c.textMuted,
                             )
@@ -227,13 +295,28 @@ fun ComedorHoyView(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         HorizontalDivider(color = c.borderSubtle.copy(alpha = 0.6f))
-                        val steps = listOf(
-                            "06:50" to "Se habilita la sala de espera para Almuerzo",
-                            "07:00" to "Abre la asignación de turnos en vivo",
-                            "11:00" to "Hora límite para cancelar o cambiar turno",
-                            "12:00 – 14:30" to "Atención en Área 1 y Área 2 (10 turnos)",
-                            "14:10" to "Turno Libre si quedan raciones disponibles",
-                        )
+                        val steps = if (livePolicy != null && livePolicy.requiereReserva) {
+                            buildList {
+                                val openSala = liveSvc?.openSalaTime.orEmpty().ifBlank { livePolicy.horaInicioReserva }
+                                add(openSala to "Se habilita la sala de espera (${livePolicy.minutosAperturaSala} min antes)")
+                                add("${livePolicy.horaInicioReserva} – ${livePolicy.horaFinReserva}" to "Reserva de turnos en vivo (ventana de ${livePolicy.maxActivosSala})")
+                                add("${livePolicy.horaInicioCambio} – ${livePolicy.horaFinCambio}" to "Ventana para cambiar turno (máx. ${livePolicy.maxCambiosTurno})")
+                                add("${livePolicy.horaInicioCancelacion} – ${livePolicy.horaFinCancelacion}" to "Ventana para cancelar y pasar a Turno Libre")
+                                val turnosNote = if ((liveSvc?.turnosCount ?: 0) > 0) " (${liveSvc?.turnosCount} turnos)" else ""
+                                add("${livePolicy.horaInicioServicio} – ${livePolicy.horaFinServicio}" to "Atención presencial en comedor$turnosNote")
+                                livePolicy.horaInicioTurnoLibre?.let { tl ->
+                                    add(tl to "Turno Libre si quedan raciones (${liveSvc?.racionesTurnoLibre ?: 0})")
+                                }
+                            }
+                        } else if (livePolicy != null) {
+                            listOf(
+                                "${livePolicy.horaInicioServicio} – ${livePolicy.horaFinServicio}" to "Ingreso directo por orden de llegada (sin reserva)",
+                            )
+                        } else {
+                            listOf(
+                                "--:--" to "Sincronizando horarios con el servidor…",
+                            )
+                        }
                         steps.forEach { (time, desc) ->
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -322,12 +405,17 @@ fun ComedorHoyView(
 private fun MealHeroStatusCard(
     uiState: UniAppUiState,
     meal: ComedorMeal,
+    currentLimaSec: Int?,
     onShowBreakfastCode: () -> Unit,
     onEnterWaitingRoom: () -> Unit,
     onViewTicket: () -> Unit,
 ) {
     val c = UniTheme.colors
+    val liveSvc = uiState.serviceForMeal(meal)
+    val policy = liveSvc?.policy
     val reservation = uiState.reservation?.takeIf { !it.isCanceled && it.meal == meal }
+    val areasSummary = liveSvc?.stockAreas?.joinToString(" · ") { "Área ${it.areaNombre}: ${it.available}" }
+        ?: "Cargando cupos…"
 
     if (uiState.profileMode == StudentProfileMode.RESIDENTE) {
         UniElevatedCard(
@@ -378,12 +466,12 @@ private fun MealHeroStatusCard(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "349",
+                        text = "${liveSvc?.totalAvailable ?: 0}",
                         style = TabularKpiStyle,
                         color = c.textPrimary,
                     )
                     Text(
-                        text = "raciones quedan",
+                        text = "raciones disponibles",
                         style = MaterialTheme.typography.titleMedium,
                         color = c.textSecondary,
                         modifier = Modifier.padding(bottom = 6.dp),
@@ -391,7 +479,7 @@ private fun MealHeroStatusCard(
                 }
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "Área 1: 349 disponibles · Solo 1 ración por estudiante",
+                    text = "$areasSummary · ${policy?.let { "${it.horaInicioServicio} – ${it.horaFinServicio}" } ?: "Sin horario"}",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.textMuted,
                 )
@@ -405,11 +493,48 @@ private fun MealHeroStatusCard(
             }
         }
 
-        ComedorMeal.ALMUERZO -> {
+        ComedorMeal.ALMUERZO, ComedorMeal.CENA -> {
+            val salaState = liveSvc?.salaState ?: "CLOSED"
+            val canEnter = liveSvc?.canEnterSala == true
+            val openSalaTime = liveSvc?.openSalaTime?.ifBlank { null } ?: policy?.horaInicioReserva ?: "--:--"
+            val startResSec = parseHhmmToSeconds(policy?.horaInicioReserva)
+            val openSalaSec = parseHhmmToSeconds(openSalaTime)
+            val endResSec = parseHhmmToSeconds(policy?.horaFinReserva)
+
+            val badgeText = when (salaState) {
+                "OPEN_RESERVA" -> "Reserva abierta"
+                "OPEN_SALA" -> "Sala de espera habilitada"
+                "BEFORE_SALA" -> "Sala abre a las $openSalaTime"
+                else -> "Reserva cerrada"
+            }
+            val badgeContainer = when (salaState) {
+                "OPEN_RESERVA" -> c.successSoft
+                "OPEN_SALA" -> c.warningSoft
+                else -> c.cardMuted
+            }
+            val badgeContent = when (salaState) {
+                "OPEN_RESERVA" -> c.successText
+                "OPEN_SALA" -> c.warningText
+                else -> c.textSecondary
+            }
+
+            val heroLabel = when (salaState) {
+                "OPEN_RESERVA" -> "Cierra reserva en"
+                "OPEN_SALA" -> "La reserva abre en"
+                "BEFORE_SALA" -> "Sala de espera abre en"
+                else -> "Horario de reserva"
+            }
+            val heroValue = when (salaState) {
+                "OPEN_RESERVA" -> if (currentLimaSec != null && endResSec != null) formatCountdown(endResSec - currentLimaSec) else "${policy?.horaFinReserva ?: "--:--"}"
+                "OPEN_SALA" -> if (currentLimaSec != null && startResSec != null) formatCountdown(startResSec - currentLimaSec) else "${policy?.horaInicioReserva ?: "--:--"}"
+                "BEFORE_SALA" -> if (currentLimaSec != null && openSalaSec != null) formatCountdown(openSalaSec - currentLimaSec) else openSalaTime
+                else -> policy?.let { "${it.horaInicioReserva} – ${it.horaFinReserva}" } ?: "--:--"
+            }
+
             UniElevatedCard(
                 borderBrush = Brush.linearGradient(
                     listOf(
-                        if (reservation != null) c.success else c.guindaPrimary,
+                        if (reservation != null || salaState == "OPEN_RESERVA") c.success else c.guindaPrimary,
                         c.goldAccent.copy(alpha = 0.35f),
                     )
                 ),
@@ -442,85 +567,58 @@ private fun MealHeroStatusCard(
                             modifier = Modifier.weight(1f),
                         )
                         UniSecondaryButton(
-                            text = "Sala / turnos",
-                            onClick = onEnterWaitingRoom,
+                            text = "Ver detalle",
+                            onClick = onViewTicket,
                             modifier = Modifier.weight(0.85f),
                         )
                     }
                 } else {
                     UniBadgePill(
-                        text = "Sala de espera habilitada",
-                        containerColor = c.warningSoft,
-                        contentColor = c.warningText,
-                        showPulseDot = true,
+                        text = badgeText,
+                        containerColor = badgeContainer,
+                        contentColor = badgeContent,
+                        showPulseDot = canEnter,
                     )
                     Spacer(Modifier.height(12.dp))
                     Text(
-                        text = "La reserva abre en",
+                        text = heroLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = c.textMuted,
                     )
                     Text(
-                        text = "00:54",
+                        text = heroValue,
                         style = TabularKpiStyle,
-                        color = c.guindaPrimary,
+                        color = if (canEnter) c.guindaPrimary else c.textPrimary,
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = "Área 1: 1,215 · Área 2: 1,215 cupos programados",
+                        text = "$areasSummary · Servicio ${policy?.let { "${it.horaInicioServicio} – ${it.horaFinServicio}" } ?: "--:--"}",
                         style = MaterialTheme.typography.bodySmall,
                         color = c.textSecondary,
                     )
+                    if (liveSvc?.turnosRange != null && policy != null &&
+                        liveSvc.turnosRange != "${policy.horaInicioServicio} – ${policy.horaFinServicio}"
+                    ) {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = "Turnos programados hoy: ${liveSvc.turnosRange}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.warningText,
+                        )
+                    }
                     Spacer(Modifier.height(16.dp))
                     UniPrimaryButton(
-                        text = "Entrar a la sala de espera",
+                        text = when {
+                            canEnter && salaState == "OPEN_RESERVA" -> "Sacar turno ahora"
+                            canEnter -> "Entrar a la sala de espera"
+                            salaState == "BEFORE_SALA" -> "Disponible desde las $openSalaTime"
+                            else -> "Fuera del horario de reserva"
+                        },
+                        enabled = canEnter,
                         icon = Icons.Rounded.AccessTime,
                         onClick = onEnterWaitingRoom,
                         modifier = Modifier.fillMaxWidth(),
                     )
-                }
-            }
-        }
-
-        ComedorMeal.CENA -> {
-            UniElevatedCard {
-                UniBadgePill(
-                    text = "Reserva desde las 14:00",
-                    containerColor = c.cardMuted,
-                    contentColor = c.textSecondary,
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "Abre en",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.textMuted,
-                )
-                Text(
-                    text = "7 h 00 min",
-                    style = TabularKpiStyle,
-                    color = c.textPrimary,
-                )
-                Spacer(Modifier.height(10.dp))
-                UniTonalCard(containerColor = c.cardTonal) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(30.dp)
-                                .clip(CircleShape)
-                                .background(c.cardMuted),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(Icons.Rounded.Schedule, contentDescription = null, tint = c.textSecondary, modifier = Modifier.size(16.dp))
-                        }
-                        Text(
-                            text = "La sala de espera se habilita a las 13:50. La cola inicia a las 14:00.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = c.textSecondary,
-                        )
-                    }
                 }
             }
         }

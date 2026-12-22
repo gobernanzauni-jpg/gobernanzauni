@@ -80,7 +80,11 @@ export async function publishProgramacionEvent<T>(
   await publisherInstance.broadcast(`programacion:${programacion.id}`, event, envelope);
 }
 
-const ALLOWED_TOPIC_RE = /^(chat|programacion:\d+)$/;
+export async function publishPoliticaUpdated(payload: unknown): Promise<void> {
+  await publisherInstance.broadcast('politicas', 'politica_actualizada', payload);
+}
+
+const ALLOWED_TOPIC_RE = /^(chat|politicas|programacion:\d+)$/;
 
 export const realtimeRoutes = new Hono();
 

@@ -121,8 +121,32 @@ export default function PoliticasComedor() {
       await axios.put(`/comedor/politicas/${p.idTipoServicio}`, p);
       toast({ title: `Política de ${p.nombreServicio} guardada` });
       await loadAll();
-    } catch {
-      toast({ title: "No se pudo guardar la política", variant: "destructive" });
+    } catch (e: any) {
+      toast({
+        title: "No se pudo guardar la política",
+        description: e.response?.data?.message ?? "Revisa que los horarios sean coherentes.",
+        variant: "destructive",
+      });
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const syncTurnosHoy = async (p: ServicePolicy) => {
+    setSavingId(p.idTipoServicio);
+    try {
+      const res = await axios.post(`/comedor/politicas/${p.idTipoServicio}/sincronizar-turnos`);
+      toast({
+        title: `Turnos de ${p.nombreServicio} sincronizados`,
+        description: `Rango ${res.data.rangoServicio} (${res.data.updatedProgramados} turnos de hoy actualizados)`,
+      });
+      await loadAll();
+    } catch (e: any) {
+      toast({
+        title: "No se pudo sincronizar turnos",
+        description: e.response?.data?.message ?? "Error inesperado.",
+        variant: "destructive",
+      });
     } finally {
       setSavingId(null);
     }
@@ -231,12 +255,32 @@ export default function PoliticasComedor() {
 
           {/* Políticas por servicio */}
           <div className="grid gap-4">
-            {policies.map((p) => (
+            {policies.map((p) => {
+              const progHoy = progsHoy.find((x) => x.idTipoServicio === p.idTipoServicio);
+              const tList = progHoy?.turnos ?? [];
+              const tMin = tList.length > 0 ? tList[0].horaInicio.slice(0, 5) : null;
+              const tMax = tList.length > 0 ? tList[tList.length - 1].horaFin.slice(0, 5) : null;
+              const desfasado =
+                p.requiereReserva &&
+                tMin !== null &&
+                tMax !== null &&
+                (tMin !== p.horaInicioServicio.slice(0, 5) || tMax !== p.horaFinServicio.slice(0, 5));
+
+              return (
               <Card key={p.idTipoServicio} className="border border-surface-border bg-surface-card">
                 <CardContent className="pt-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-base font-bold text-text-primary">{p.nombreServicio}</h3>
-                    <div className="flex items-center gap-4">
+                    <div>
+                      <h3 className="text-base font-bold text-text-primary">{p.nombreServicio}</h3>
+                      {tMin && tMax && (
+                        <p className={`text-xs mt-0.5 ${desfasado ? "text-amber-700 font-medium" : "text-text-secondary"}`}>
+                          {desfasado
+                            ? `⚠ Turnos de hoy desfasados: ${tMin} – ${tMax} (política: ${p.horaInicioServicio} – ${p.horaFinServicio})`
+                            : `Turnos de hoy alineados: ${tMin} – ${tMax} (${tList.length} turnos)`}
+                        </p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3">
                       <label className="flex items-center gap-2 text-xs text-text-secondary">
                         <Switch
                           checked={p.requiereReserva}
@@ -253,6 +297,16 @@ export default function PoliticasComedor() {
                         />
                         Bloquear por sanción
                       </label>
+                      {isAdmin && p.requiereReserva && (
+                        <AppButton
+                          variant="refresh"
+                          onClick={() => syncTurnosHoy(p)}
+                          disabled={savingId === p.idTipoServicio}
+                        >
+                          <RefreshCw className="w-4 h-4" />
+                          Sincronizar turnos
+                        </AppButton>
+                      )}
                       {isAdmin && (
                         <AppButton
                           variant="primary"
@@ -353,7 +407,8 @@ export default function PoliticasComedor() {
                   </div>
                 </CardContent>
               </Card>
-            ))}
+              );
+            })}
           </div>
         </div>
       ) : (

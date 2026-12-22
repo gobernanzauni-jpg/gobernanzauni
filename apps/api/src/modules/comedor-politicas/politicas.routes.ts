@@ -2,7 +2,8 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { getSql, toNum } from '../../db/client.js';
 import { BadRequestError, NotFoundError } from '../../db/errors.js';
-import { normalizeTimeString } from '../../lib/time.js';
+import { normalizeTimeString, timeToSeconds, todayLima } from '../../lib/time.js';
+import { publishPoliticaUpdated } from '../../lib/realtime.js';
 import { requireAuth, requireRoles } from '../../middleware/auth.js';
 import {
   getAllServicePolicies,
@@ -65,6 +66,37 @@ comedorPoliticasRoutes.put('/politicas/:idTipoServicio', requireRoles('ADMINISTR
     throw new BadRequestError(parsed.success ? 'Servicio inválido.' : parsed.error.issues[0]?.message ?? 'Datos inválidos.');
   }
   const p = parsed.data;
+  const iniRes = timeToSeconds(normalizeTimeString(p.horaInicioReserva));
+  const finRes = timeToSeconds(normalizeTimeString(p.horaFinReserva));
+  const iniSvc = timeToSeconds(normalizeTimeString(p.horaInicioServicio));
+  const finSvc = timeToSeconds(normalizeTimeString(p.horaFinServicio));
+  const iniCam = timeToSeconds(normalizeTimeString(p.horaInicioCambio));
+  const finCam = timeToSeconds(normalizeTimeString(p.horaFinCambio));
+  const iniCan = timeToSeconds(normalizeTimeString(p.horaInicioCancelacion));
+  const finCan = timeToSeconds(normalizeTimeString(p.horaFinCancelacion));
+
+  if (iniRes >= finRes) {
+    throw new BadRequestError('La hora de inicio de reserva debe ser menor a la hora de fin.');
+  }
+  if (iniSvc >= finSvc) {
+    throw new BadRequestError('La hora de inicio de servicio debe ser menor a la hora de fin.');
+  }
+  if (p.requiereReserva && finRes > iniSvc) {
+    throw new BadRequestError('El cierre de reserva no puede ser posterior al inicio del servicio.');
+  }
+  if (iniCam > finCam) {
+    throw new BadRequestError('La hora de inicio de cambio no puede ser mayor a la hora de fin.');
+  }
+  if (iniCan > finCan) {
+    throw new BadRequestError('La hora de inicio de cancelación no puede ser mayor a la hora de fin.');
+  }
+  if (p.horaInicioTurnoLibre) {
+    const tl = timeToSeconds(normalizeTimeString(p.horaInicioTurnoLibre));
+    if (tl < iniSvc || tl > finSvc) {
+      throw new BadRequestError('El inicio de Turno Libre debe estar dentro del horario del servicio.');
+    }
+  }
+
   const sql = getSql();
   const [updated] = await sql`
     UPDATE comedor.service_policy
@@ -89,7 +121,98 @@ comedorPoliticasRoutes.put('/politicas/:idTipoServicio', requireRoles('ADMINISTR
   `;
   if (!updated) throw new NotFoundError('Política de servicio no encontrada.');
   const all = await getAllServicePolicies(sql);
-  return c.json(all.find((x) => x.idTipoServicio === idTipoServicio));
+  const policyOut = all.find((x) => x.idTipoServicio === idTipoServicio);
+  await publishPoliticaUpdated(policyOut).catch(() => {});
+  return c.json(policyOut);
+});
+
+/**
+ * Evenly aligns existing `public.turno` templates and today's `public.turno_programado`
+ * rows inside the policy's `[horaInicioServicio, horaFinServicio]` window, preserving IDs.
+ */
+comedorPoliticasRoutes.post('/politicas/:idTipoServicio/sincronizar-turnos', requireRoles('ADMINISTRADOR'), async (c) => {
+  const idTipoServicio = Number(c.req.param('idTipoServicio'));
+  if (!Number.isInteger(idTipoServicio) || idTipoServicio <= 0) {
+    throw new BadRequestError('Servicio inválido.');
+  }
+  const sql = getSql();
+  const all = await getAllServicePolicies(sql);
+  const policy = all.find((x) => x.idTipoServicio === idTipoServicio);
+  if (!policy) throw new NotFoundError('Política de servicio no encontrada.');
+
+  const startSec = timeToSeconds(normalizeTimeString(policy.horaInicioServicio));
+  const endSec = timeToSeconds(normalizeTimeString(policy.horaFinServicio));
+  if (endSec <= startSec) {
+    throw new BadRequestError('Horario de servicio inválido en la política.');
+  }
+
+  const fmtTime = (sec: number) => {
+    const s = Math.round(sec);
+    const hh = String(Math.floor(s / 3600)).padStart(2, '0');
+    const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+    const ss = String(s % 60).padStart(2, '0');
+    return `${hh}:${mm}:${ss}`;
+  };
+
+  const hoy = todayLima();
+  let updatedTemplates = 0;
+  let updatedProgramados = 0;
+
+  await sql.begin(async (tx) => {
+    const tRows = await tx`
+      SELECT id, numero FROM public.turno
+      WHERE id_tipo_servicio = ${idTipoServicio}
+      ORDER BY numero ASC, id ASC
+    `;
+    if (tRows.length > 0) {
+      const span = endSec - startSec;
+      for (let i = 0; i < tRows.length; i++) {
+        const s = startSec + Math.floor((span * i) / tRows.length);
+        const e = startSec + Math.floor((span * (i + 1)) / tRows.length);
+        await tx`
+          UPDATE public.turno
+          SET hora_inicio = ${fmtTime(s)}::time, hora_fin = ${fmtTime(e)}::time
+          WHERE id = ${toNum(tRows[i].id)}
+        `;
+      }
+      updatedTemplates = tRows.length;
+    }
+
+    const progs = await tx`
+      SELECT id FROM public.programacion_servicio
+      WHERE id_tipo_servicio = ${idTipoServicio}
+        AND fecha_programacion = ${hoy}::date
+    `;
+    for (const pr of progs) {
+      const tpRows = await tx`
+        SELECT id, numero FROM public.turno_programado
+        WHERE id_programacion = ${toNum(pr.id)}
+        ORDER BY numero ASC, id ASC
+      `;
+      if (tpRows.length > 0) {
+        const span = endSec - startSec;
+        for (let i = 0; i < tpRows.length; i++) {
+          const s = startSec + Math.floor((span * i) / tpRows.length);
+          const e = startSec + Math.floor((span * (i + 1)) / tpRows.length);
+          await tx`
+            UPDATE public.turno_programado
+            SET hora_inicio = ${fmtTime(s)}::time, hora_fin = ${fmtTime(e)}::time
+            WHERE id = ${toNum(tpRows[i].id)}
+          `;
+        }
+        updatedProgramados += tpRows.length;
+      }
+    }
+  });
+
+  await publishPoliticaUpdated({ idTipoServicio, syncedTurnosHoy: true }).catch(() => {});
+  return c.json({
+    ok: true,
+    fecha: hoy,
+    rangoServicio: `${policy.horaInicioServicio} – ${policy.horaFinServicio}`,
+    updatedTemplates,
+    updatedProgramados,
+  });
 });
 
 comedorPoliticasRoutes.get('/periodos', async (c) => {

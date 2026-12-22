@@ -90,6 +90,21 @@ fun SacarTurnoScreen(
     var liveTurnoId by remember { mutableIntStateOf(0) }
     var liveError by remember { mutableStateOf<String?>(null) }
     var submitting by remember { mutableStateOf(false) }
+    var leaseRemainSec by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(stage, queueState?.expiresAt) {
+        if (stage == TurnoStage.SELECT_SLOT && !queueState?.expiresAt.isNullOrBlank()) {
+            val expMs = runCatching { java.time.Instant.parse(queueState!!.expiresAt).toEpochMilli() }.getOrNull()
+            if (expMs != null) {
+                while (true) {
+                    val left = ((expMs - System.currentTimeMillis()) / 1000L).toInt().coerceAtLeast(0)
+                    leaseRemainSec = left
+                    if (left == 0) break
+                    delay(1000)
+                }
+            }
+        }
+    }
 
     if (useLive) {
         LaunchedEffect(authToken, idProgramacion) {
@@ -194,8 +209,15 @@ fun SacarTurnoScreen(
                         color = UniPalette.Dorado200,
                     )
                 }
+                val badgeText = if (stage == TurnoStage.WAITING_ROOM) {
+                    "Cola"
+                } else {
+                    val m = (leaseRemainSec / 60).toString().padStart(2, '0')
+                    val s = (leaseRemainSec % 60).toString().padStart(2, '0')
+                    "$m:$s"
+                }
                 UniBadgePill(
-                    text = if (stage == TurnoStage.WAITING_ROOM) "Cola" else "01:29",
+                    text = badgeText,
                     containerColor = Color.White.copy(alpha = 0.16f),
                     contentColor = Color.White,
                     showPulseDot = true,
@@ -309,7 +331,7 @@ fun SacarTurnoScreen(
                             ) {
                                 Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = c.successText)
                                 Text(
-                                    text = "¡Te tocó! Stock en vivo · 07:16:11",
+                                    text = "¡Te tocó! Stock en vivo",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = c.successText,
                                 )

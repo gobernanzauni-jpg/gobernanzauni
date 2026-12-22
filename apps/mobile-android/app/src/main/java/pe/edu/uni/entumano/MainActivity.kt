@@ -123,13 +123,19 @@ fun UniEnTuManoApp() {
         }
     }
 
-    fun refreshLiveComedor(token: String? = uiState.authToken, period: String? = uiState.periodCode) {
+    fun refreshLiveComedor(
+        token: String? = uiState.authToken,
+        period: String? = uiState.periodCode,
+        silent: Boolean = false,
+    ) {
         if (token.isNullOrBlank()) return
         scope.launch {
-            uiState = uiState.copy(isComedorLoading = true)
+            if (!silent) {
+                uiState = uiState.copy(isComedorLoading = true)
+            }
             val hoyRes = UniApiClient.getComedorHoy(token, period)
-            val asistRes = UniApiClient.getMiAsistencia(token, period)
-            var next = uiState.copy(isComedorLoading = false)
+            val asistRes = if (!silent) UniApiClient.getMiAsistencia(token, period) else null
+            var next = if (!silent) uiState.copy(isComedorLoading = false) else uiState
             if (hoyRes.ok && hoyRes.data != null) {
                 next = next.copy(liveComedorHoy = hoyRes.data)
                 val activeMealSvc = next.serviceForMeal(next.selectedMeal)
@@ -146,7 +152,7 @@ fun UniEnTuManoApp() {
                     }
                 )
             }
-            if (asistRes.ok && asistRes.data != null) {
+            if (asistRes != null && asistRes.ok && asistRes.data != null) {
                 next = next.copy(liveAsistencia = asistRes.data, absencesCount = asistRes.data.faltas)
             }
             uiState = next
@@ -304,7 +310,7 @@ fun UniEnTuManoApp() {
                                                 }
                                             }
                                         },
-                                        onRefreshLive = { refreshLiveComedor() },
+                                        onRefreshLive = { refreshLiveComedor(silent = true) },
                                         onChangeAbsencesPreview = { count ->
                                             uiState = uiState.copy(absencesCount = count)
                                         },

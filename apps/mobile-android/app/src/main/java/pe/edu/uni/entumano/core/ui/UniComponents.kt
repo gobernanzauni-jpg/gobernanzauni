@@ -345,11 +345,13 @@ fun UniSecondaryButton(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
     icon: ImageVector? = null,
     contentColor: Color = UniTheme.colors.guindaPrimary,
 ) {
     OutlinedButton(
         onClick = onClick,
+        enabled = enabled,
         modifier = modifier.height(48.dp),
         shape = RoundedCornerShape(14.dp),
         border = BorderStroke(1.2.dp, contentColor.copy(alpha = 0.35f)),

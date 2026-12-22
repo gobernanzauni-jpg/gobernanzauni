@@ -11,8 +11,8 @@ android {
         applicationId = "pe.edu.uni.entumano"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0-pilot"
+        versionCode = 4
+        versionName = "0.3.1-pilot"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

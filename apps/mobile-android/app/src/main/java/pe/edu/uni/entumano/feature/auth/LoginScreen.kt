@@ -84,8 +84,8 @@ fun LoginScreen(
     val appVersion = remember(context) {
         runCatching {
             @Suppress("DEPRECATION")
-            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.3.0"
-        }.getOrDefault("0.3.0")
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "0.3.1"
+        }.getOrDefault("0.3.1")
     }
 
     var uniCode by remember { mutableStateOf("20261280A") }

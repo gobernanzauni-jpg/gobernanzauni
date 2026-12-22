@@ -77,7 +77,7 @@ fun MiAsistenciaView(
         )
         absencesCount <= 2 -> LevelMeta(
             "Nivel advertencia",
-            "Si no podrás asistir, cancela antes de las 11:00 (almuerzo) o 16:00 (cena).",
+            "Si no podrás asistir, cancela dentro de la ventana permitida en el comedor.",
             c.warning,
             c.warningSoft,
             c.warningText,

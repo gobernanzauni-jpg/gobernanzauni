@@ -177,7 +177,7 @@ fun MiTicketView(
                                 showPulseDot = true,
                             )
                             Text(
-                                text = "${reservation.meal.label} · vie 11 dic",
+                                text = "${reservation.meal.label} · ${uiState.liveComedorHoy?.fecha ?: "Hoy"}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = ticketSecondaryText,
                             )
@@ -277,20 +277,24 @@ fun MiTicketView(
                     UniSecondaryButton(
                         text = "Cambiar horario",
                         icon = Icons.Rounded.SwapHoriz,
-                        onClick = { if (canChangeNow) showChangeSheet = true },
+                        enabled = canChangeNow,
+                        onClick = { showChangeSheet = true },
                         modifier = Modifier.weight(1f),
                     )
                     UniSecondaryButton(
                         text = "Cancelar",
                         icon = Icons.Rounded.Cancel,
+                        enabled = canCancelNow,
                         contentColor = c.danger,
-                        onClick = { if (canCancelNow) showCancelSheet = true },
+                        onClick = { showCancelSheet = true },
                         modifier = Modifier.weight(0.85f),
                     )
                 }
                 Spacer(Modifier.height(6.dp))
+                val changeWindowTxt = liveSvc?.policy?.let { "${it.horaInicioCambio} – ${it.horaFinCambio}" } ?: "la ventana configurada"
+                val cancelWindowTxt = liveSvc?.policy?.let { "${it.horaInicioCancelacion} – ${it.horaFinCancelacion}" } ?: "la ventana configurada"
                 Text(
-                    text = "Puedes cambiar (máx. 1 vez, según stock de área/turno) o cancelar dentro de la ventana configurada; si cancelas, tu cupo pasa a Turno Libre y no podrás volver a reservar hoy.",
+                    text = "Cambio (máx. ${liveSvc?.policy?.maxCambiosTurno ?: 1} vez): $changeWindowTxt · Cancelación: $cancelWindowTxt. Si cancelas, tu cupo pasa a Turno Libre y no podrás volver a reservar hoy.",
                     style = MaterialTheme.typography.bodySmall,
                     color = c.textMuted,
                 )

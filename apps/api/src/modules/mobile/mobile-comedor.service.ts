@@ -99,6 +99,42 @@ function generateLeaseToken(): string {
   return crypto.randomBytes(20).toString('base64url');
 }
 
+export type SalaWindowState = 'NO_RESERVA' | 'BEFORE_SALA' | 'OPEN_SALA' | 'OPEN_RESERVA' | 'CLOSED';
+
+function secondsToHhmm(totalSec: number): string {
+  const clamped = Math.max(0, Math.min(23 * 3600 + 59 * 60, Math.floor(totalSec)));
+  const hh = String(Math.floor(clamped / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((clamped % 3600) / 60)).padStart(2, '0');
+  return `${hh}:${mm}`;
+}
+
+export function computeSalaWindow(policy: ServicePolicyDto | null, nowTime: string): {
+  openSalaTime: string;
+  salaState: SalaWindowState;
+  canQueue: boolean;
+  canReserve: boolean;
+} {
+  if (!policy || !policy.requiereReserva) {
+    return { openSalaTime: '--:--', salaState: 'NO_RESERVA', canQueue: false, canReserve: false };
+  }
+  const startReservaSec = timeToSeconds(normalizeTimeString(policy.horaInicioReserva));
+  const openSalaSec = Math.max(0, startReservaSec - policy.minutosAperturaSala * 60);
+  const endReservaSec = timeToSeconds(normalizeTimeString(policy.horaFinReserva));
+  const nowSec = timeToSeconds(normalizeTimeString(nowTime));
+  const openSalaTime = secondsToHhmm(openSalaSec);
+
+  if (nowSec < openSalaSec) {
+    return { openSalaTime, salaState: 'BEFORE_SALA', canQueue: false, canReserve: false };
+  }
+  if (nowSec < startReservaSec) {
+    return { openSalaTime, salaState: 'OPEN_SALA', canQueue: true, canReserve: false };
+  }
+  if (nowSec <= endReservaSec) {
+    return { openSalaTime, salaState: 'OPEN_RESERVA', canQueue: true, canReserve: true };
+  }
+  return { openSalaTime, salaState: 'CLOSED', canQueue: false, canReserve: false };
+}
+
 export function isTimeInWindow(nowTime: string, start: string, end: string): boolean {
   const nowSec = timeToSeconds(normalizeTimeString(nowTime));
   const startSec = timeToSeconds(normalizeTimeString(start));
@@ -439,6 +475,27 @@ export async function getComedorHoy(
     }
   }
 
+  const turnosRangeByProg = new Map<number, { count: number; inicio: string; fin: string }>();
+  if (progIds.length > 0) {
+    const tpRows = await sql`
+      SELECT
+        id_programacion AS "idProgramacion",
+        COUNT(*)::int AS cnt,
+        MIN(hora_inicio)::text AS inicio,
+        MAX(hora_fin)::text AS fin
+      FROM public.turno_programado
+      WHERE id_programacion IN ${sql(progIds)}
+      GROUP BY id_programacion
+    `;
+    for (const r of tpRows) {
+      turnosRangeByProg.set(toNum(r.idProgramacion), {
+        count: toNum(r.cnt, 0),
+        inicio: hhmm(r.inicio),
+        fin: hhmm(r.fin),
+      });
+    }
+  }
+
   const servicios = progs.map((p) => {
     const pid = toNum(p.id);
     const idTipoServicio = toNum(p.idTipoServicio);
@@ -450,18 +507,12 @@ export async function getComedorHoy(
       (pl) => pl.idTipoServicio === idTipoServicio && pl.aplicaHoy,
     );
     const ticket = ticketsByProg.get(pid) ?? null;
+    const turnosInfo = turnosRangeByProg.get(pid) ?? null;
 
     const nowTime = limaNow.time;
+    const salaWindow = computeSalaWindow(policy, nowTime);
     const canEnterSala =
-      policy?.requiereReserva && profile.profileMode === 'ESTUDIANTE' && !plHoy && !ticket
-        ? (() => {
-            const startReservaSec = timeToSeconds(normalizeTimeString(policy.horaInicioReserva));
-            const openSalaSec = Math.max(0, startReservaSec - policy.minutosAperturaSala * 60);
-            const endReservaSec = timeToSeconds(normalizeTimeString(policy.horaFinReserva));
-            const nowSec = timeToSeconds(nowTime);
-            return nowSec >= openSalaSec && nowSec <= endReservaSec;
-          })()
-        : false;
+      salaWindow.canQueue && profile.profileMode === 'ESTUDIANTE' && !plHoy && !ticket;
 
     const canChange =
       Boolean(ticket) &&
@@ -494,6 +545,10 @@ export async function getComedorHoy(
       turnoLibreActivo: Boolean(p.turnoLibreActivo),
       hasPaseLibreHoy: Boolean(plHoy),
       barcodeEnabled,
+      openSalaTime: salaWindow.openSalaTime,
+      salaState: salaWindow.salaState,
+      turnosCount: turnosInfo?.count ?? 0,
+      turnosRange: turnosInfo ? `${turnosInfo.inicio} – ${turnosInfo.fin}` : null,
       canEnterSala,
       canChange,
       canCancel,
@@ -513,6 +568,7 @@ export async function getComedorHoy(
   return {
     fecha,
     serverTime: limaNow.isoLocal,
+    serverTimeLima: limaNow.time,
     period,
     dayStatus: {
       estado: dayStatusRow ? String(dayStatusRow.estado) : 'NORMAL',
@@ -591,6 +647,7 @@ async function advanceWaitingQueue(
   maxActivos: number,
   ttlSeg: number,
   tx: SqlLike,
+  allowAdmit = true,
 ): Promise<number> {
   await tx`SELECT pg_advisory_xact_lock(${idProgramacion})`;
 
@@ -612,7 +669,7 @@ async function advanceWaitingQueue(
       AND expires_at > NOW()
   `;
   const activeCount = toNum(cntRow?.active, 0);
-  const openSlots = Math.max(0, maxActivos - activeCount);
+  const openSlots = allowAdmit ? Math.max(0, maxActivos - activeCount) : 0;
 
   if (openSlots > 0) {
     const candidates = await tx`
@@ -651,11 +708,13 @@ async function buildQueueStatusResponse(
   policy: ServicePolicyDto,
   tx: SqlLike,
 ) {
+  const salaWindow = computeSalaWindow(policy, toLimaParts().time);
   const activeCount = await advanceWaitingQueue(
     idProgramacion,
     policy.maxActivosSala,
     policy.ttlSeleccionSeg,
     tx,
+    salaWindow.canReserve,
   );
 
   const [entry] = await tx`
@@ -727,6 +786,20 @@ export async function enterWaitingRoom(codAlumno: string, idProgramacion: number
       throw new BadRequestError('Este servicio es por orden de llegada y no requiere sala de espera.');
     }
 
+    const salaWindow = computeSalaWindow(policy, toLimaParts().time);
+    if (salaWindow.salaState === 'BEFORE_SALA') {
+      throw new BadRequestError(
+        `La sala de espera abre a las ${salaWindow.openSalaTime} (reservas desde las ${policy.horaInicioReserva}).`,
+        'WAITING_ROOM_NOT_OPEN',
+      );
+    }
+    if (salaWindow.salaState === 'CLOSED') {
+      throw new BadRequestError(
+        `El horario de reserva ya cerró (${policy.horaInicioReserva} – ${policy.horaFinReserva}).`,
+        'RESERVATION_WINDOW_CLOSED',
+      );
+    }
+
     const profile = await getStudentFullProfile(codAlumno, undefined, tx);
     if (profile.profileMode === 'SIN_MATRICULA') {
       throw new ForbiddenError('No tienes matrícula vigente en el periodo activo.');
@@ -793,6 +866,12 @@ export async function getWaitingRoomStatus(idAlumno: number, idProgramacion: num
     `;
     if (!prog) throw new NotFoundError('Programación no encontrada.');
     const policy = await getPolicyForService(toNum(prog.idTipoServicio), tx);
+    if (!isTimeInWindow(toLimaParts().time, policy.horaInicioReserva, policy.horaFinReserva)) {
+      throw new BadRequestError(
+        `Fuera del horario de reserva (${policy.horaInicioReserva} – ${policy.horaFinReserva}).`,
+        'RESERVATION_WINDOW_CLOSED',
+      );
+    }
     return buildQueueStatusResponse(idProgramacion, idAlumno, policy, tx);
   });
 }
@@ -805,6 +884,12 @@ export async function leaveWaitingRoom(idAlumno: number, idProgramacion: number)
     `;
     if (!prog) throw new NotFoundError('Programación no encontrada.');
     const policy = await getPolicyForService(toNum(prog.idTipoServicio), tx);
+    if (!isTimeInWindow(toLimaParts().time, policy.horaInicioReserva, policy.horaFinReserva)) {
+      throw new BadRequestError(
+        `Fuera del horario de reserva (${policy.horaInicioReserva} – ${policy.horaFinReserva}).`,
+        'RESERVATION_WINDOW_CLOSED',
+      );
+    }
 
     await tx`SELECT pg_advisory_xact_lock(${idProgramacion})`;
     await tx`
@@ -933,6 +1018,12 @@ export async function reserveMobileTicket(
     `;
     if (!prog) throw new NotFoundError('Programación no encontrada.');
     const policy = await getPolicyForService(toNum(prog.idTipoServicio), tx);
+    if (!isTimeInWindow(toLimaParts().time, policy.horaInicioReserva, policy.horaFinReserva)) {
+      throw new BadRequestError(
+        `Fuera del horario de reserva (${policy.horaInicioReserva} – ${policy.horaFinReserva}).`,
+        'RESERVATION_WINDOW_CLOSED',
+      );
+    }
 
     await tx`SELECT pg_advisory_xact_lock(${input.idProgramacion})`;
 

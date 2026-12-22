@@ -14,6 +14,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -65,6 +68,38 @@ fun ComedorShellScreen(
     val c = UniTheme.colors
     var showNotifications by remember { mutableStateOf(false) }
 
+    // Keep live policy, hours, stock and ticket status synced in near real-time while in Comedor
+    LaunchedEffect(uiState.authToken) {
+        if (!uiState.authToken.isNullOrBlank()) {
+            onRefreshLive()
+            while (true) {
+                delay(10_000)
+                onRefreshLive()
+            }
+        }
+    }
+
+    val activeSvc = uiState.serviceForMeal(uiState.selectedMeal)
+    val activePolicy = activeSvc?.policy
+    val alertRows = buildList {
+        if (activePolicy != null) {
+            if (activePolicy.requiereReserva) {
+                val openSala = activeSvc.openSalaTime.ifBlank { activePolicy.horaInicioReserva }
+                add(openSala to "Sala de espera de ${activeSvc.nombreServicio} habilitada (${activePolicy.minutosAperturaSala} min antes).")
+                add(activePolicy.horaInicioReserva to "Inicia reserva de turnos (${activePolicy.horaInicioReserva} – ${activePolicy.horaFinReserva}).")
+                add(activePolicy.horaFinCambio to "Límite para cambiar o cancelar turno (${activePolicy.horaInicioCambio} – ${activePolicy.horaFinCambio}).")
+                add(activePolicy.horaInicioServicio to "Ingreso presencial al servicio (${activePolicy.horaInicioServicio} – ${activePolicy.horaFinServicio}).")
+                activePolicy.horaInicioTurnoLibre?.let { tl ->
+                    add(tl to "Se habilita Turno Libre según bolsa disponible (${activeSvc.racionesTurnoLibre} raciones).")
+                }
+            } else {
+                add(activePolicy.horaInicioServicio to "${activeSvc.nombreServicio} sin reserva (${activePolicy.horaInicioServicio} – ${activePolicy.horaFinServicio}).")
+            }
+        } else {
+            add("--:--" to "Sincronizando horarios desde el ERP del comedor…")
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -101,12 +136,19 @@ fun ComedorShellScreen(
                             color = UniPalette.Dorado200,
                         )
                     }
-                    UniGlassIconButton(
-                        icon = Icons.Rounded.Notifications,
-                        contentDescription = "Avisos de hoy",
-                        badgeCount = 3,
-                        onClick = { showNotifications = true },
-                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        UniGlassIconButton(
+                            icon = Icons.Rounded.Refresh,
+                            contentDescription = "Actualizar horarios",
+                            onClick = onRefreshLive,
+                        )
+                        UniGlassIconButton(
+                            icon = Icons.Rounded.Notifications,
+                            contentDescription = "Avisos de hoy",
+                            badgeCount = alertRows.size,
+                            onClick = { showNotifications = true },
+                        )
+                    }
                 }
 
                 ScrollableTabRow(
@@ -197,9 +239,9 @@ fun ComedorShellScreen(
                     style = MaterialTheme.typography.headlineMedium,
                     color = c.textPrimary,
                 )
-                NotificationAlertRow("06:50", "Sala de espera del Almuerzo habilitada desde las 06:50.")
-                NotificationAlertRow("11:00", "Límite para cancelar o cambiar turno de almuerzo sin falta.")
-                NotificationAlertRow("14:10", "Se activa Turno Libre si quedan raciones en Área 1 o Área 2.")
+                alertRows.forEach { (hour, msg) ->
+                    NotificationAlertRow(hour, msg)
+                }
                 Spacer(Modifier.height(6.dp))
                 UniPrimaryButton(
                     text = "Cerrar",
