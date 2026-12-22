@@ -18,6 +18,10 @@ target/
 # Hojas de cálculo con padrones reales (NUNCA subir a Git)
 *.xlsx
 *.xls
+
+# Pruebas de carga locales (códigos y resultados crudos - NUNCA subir a Git)
+tests/load/codigos_prueba.json
+tests/load/results/
 # Android local / builds
 *.jks
 *.keystore

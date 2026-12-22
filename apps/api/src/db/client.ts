@@ -20,10 +20,12 @@ export function getSql(): Sql {
   }
 
   const env = getEnv();
+  const poolMaxRaw = Number(process.env.DB_POOL_MAX ?? 5);
+  const poolMax = Number.isInteger(poolMaxRaw) && poolMaxRaw >= 1 && poolMaxRaw <= 100 ? poolMaxRaw : 5;
   const options: SupavisorPostgresOptions = {
     prepare: false,
     fetch_types: false,
-    max: 5,
+    max: poolMax,
     idle_timeout: 20,
     connect_timeout: 10,
   };
