@@ -8,6 +8,8 @@ import type {
   ReportesResumenDto,
   RutaCompletaDto,
   RutaSentidoDto,
+  TransportesRoleCode,
+  TransportesUsuarioDto,
   TrasladoDto,
   UnidadDto,
 } from '../types';
@@ -191,6 +193,14 @@ export const api = {
   // Viajes
   getTraslados: (fecha?: string) =>
     request<TrasladoDto[]>(`/transportes/traslados${fecha ? `?fecha=${encodeURIComponent(fecha)}` : ''}`),
+  generarTraslados: (fecha?: string) =>
+    request<{ fecha: string; creados: number; existentes: number; total: number }>(
+      '/transportes/traslados/generar',
+      {
+        method: 'POST',
+        body: JSON.stringify(fecha ? { fecha } : {}),
+      },
+    ),
   updateTrasladoEstado: (
     id: number,
     estado: 'programado' | 'en_curso' | 'cerrado' | 'cancelado' | 'suspendido',
@@ -259,6 +269,31 @@ export const api = {
     }),
   getReportesResumen: () => request<ReportesResumenDto>('/transportes/reportes/resumen'),
   getCentroControlFeed: () => request<CentroControlFeedDto>('/transportes/centro-control/feed'),
+
+  // Gestión de usuarios y permisos Transportes
+  getUsuarios: () => request<TransportesUsuarioDto[]>('/transportes/usuarios'),
+  createUsuario: (payload: {
+    username: string;
+    nombre: string;
+    apellido: string;
+    roleCode: TransportesRoleCode;
+    password?: string;
+  }) =>
+    request<TransportesUsuarioDto>('/transportes/usuarios', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateUsuarioPermiso: (
+    username: string,
+    payload: { roleCode: TransportesRoleCode | null; active: boolean },
+  ) =>
+    request<{ ok: boolean; username: string; transportesRole: string | null; grantStatus: string; hasAccess: boolean }>(
+      `/transportes/usuarios/${encodeURIComponent(username)}/permiso`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(payload),
+      },
+    ),
 };
 
 export function haversineKm(polyline: Array<[number, number]>): number {

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
-import { Pause, Play, RefreshCw, Repeat, RotateCcw, StopCircle } from 'lucide-react';
+import { CalendarPlus, Pause, Play, RefreshCw, Repeat, RotateCcw, StopCircle } from 'lucide-react';
 import { api, todayLimaDate } from '../lib/api';
 import { computeBearingDeg, createUniBusIcon } from '../lib/busMarker';
 import type { RutaCompletaDto, TrasladoDto, UnidadDto } from '../types';
@@ -198,6 +198,22 @@ export function ViajesPage() {
     await load();
   }
 
+  async function handleGenerarDia() {
+    try {
+      const res = await api.generarTraslados(fecha);
+      setFeedback({
+        type: 'ok',
+        text:
+          res.creados > 0
+            ? `Se generaron ${res.creados} traslados nuevos para ${res.fecha} (total: ${res.total}).`
+            : `Todos los traslados de ${res.fecha} ya existían (${res.total}).`,
+      });
+      await load();
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Error generando traslados.' });
+    }
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -207,7 +223,7 @@ export function ViajesPage() {
             Controla el ciclo de vida de cada traslado, reemplaza unidades y simula pings GPS reales.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <input
             type="date"
             value={fecha}
@@ -218,8 +234,17 @@ export function ViajesPage() {
             className="rounded-xl border border-surface-border bg-white px-3 py-2 text-xs font-medium"
           />
           <button
+            onClick={() => void handleGenerarDia()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-brand-900 px-3 py-2 text-xs font-semibold text-white hover:bg-brand-800"
+            title="Crea automáticamente los traslados de todas las rutas activas para esta fecha"
+          >
+            <CalendarPlus className="h-3.5 w-3.5" />
+            Generar día
+          </button>
+          <button
             onClick={() => void load()}
             className="rounded-xl border border-surface-border bg-white p-2 hover:bg-surface-muted"
+            title="Actualizar"
           >
             <RefreshCw className="h-4 w-4 text-stone-600" />
           </button>

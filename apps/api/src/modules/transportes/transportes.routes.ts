@@ -8,8 +8,10 @@ import {
   addParaderoToSentido,
   createAviso,
   createRuta,
+  createTransportesUsuario,
   createUnidad,
   deleteRuta,
+  generarTrasladosParaFecha,
   getCentroControlFeed,
   getParametros,
   getReportesResumen,
@@ -18,6 +20,7 @@ import {
   listAvisos,
   listParaderos,
   listPropuestasParadero,
+  listTransportesUsuarios,
   listTraslados,
   listUnidades,
   registrarLectura,
@@ -29,6 +32,7 @@ import {
   updateParadero,
   updateRuta,
   updateRutaSentido,
+  updateTransportesPermiso,
   updateTrasladoEstado,
   updateUnidad,
 } from './transportes.service.js';
@@ -52,6 +56,26 @@ const requireTransportesRole: MiddlewareHandler = async (c, next) => {
   `;
   if (!grant) {
     throw new ForbiddenError('No tienes permisos para el módulo Transportes (La Burra).', 'TRANSPORTES_FORBIDDEN');
+  }
+  await next();
+};
+
+const requireTransportesAdmin: MiddlewareHandler = async (c, next) => {
+  const user = c.get('authUser');
+  if (user.rol === 'ADMINISTRADOR') {
+    await next();
+    return;
+  }
+  const [grant] = await getSql()`
+    SELECT role_code FROM core.role_grant
+    WHERE actor_id = ${user.username}
+      AND scope_area = 'TRANSPORTES'
+      AND role_code = 'ADMIN_TRANSPORTES'
+      AND status = 'ACTIVE'
+    LIMIT 1
+  `;
+  if (!grant) {
+    throw new ForbiddenError('Solo administradores de Transportes pueden gestionar usuarios y permisos.', 'TRANSPORTES_ADMIN_REQUIRED');
   }
   await next();
 };
@@ -219,8 +243,13 @@ transportesRoutes.put('/unidades/:id', async (c) => {
   );
 });
 
-// Viajes diarios, suspensiones y reemplazos
+// Viajes diarios, generación automática, suspensiones y reemplazos
 transportesRoutes.get('/traslados', async (c) => c.json(await listTraslados(c.req.query('fecha'))));
+transportesRoutes.post('/traslados/generar', async (c) => {
+  const parsed = z.object({ fecha: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throw new BadRequestError('Formato de fecha inválido (YYYY-MM-DD).');
+  return c.json(await generarTrasladosParaFecha(parsed.data.fecha));
+});
 transportesRoutes.post('/traslados/:id/suspender', async (c) => {
   const id = Number(c.req.param('id'));
   const parsed = z.object({ motivo: z.string().min(3).max(240) }).safeParse(await c.req.json().catch(() => ({})));
@@ -281,3 +310,34 @@ transportesRoutes.post('/avisos', async (c) => {
 transportesRoutes.get('/propuestas', async (c) => c.json(await listPropuestasParadero()));
 transportesRoutes.get('/reportes/resumen', async (c) => c.json(await getReportesResumen()));
 transportesRoutes.get('/centro-control/feed', async (c) => c.json(await getCentroControlFeed()));
+
+// Gestión de usuarios y permisos Transportes (`core.role_grant`)
+transportesRoutes.get('/usuarios', requireTransportesAdmin, async (c) => c.json(await listTransportesUsuarios()));
+transportesRoutes.post('/usuarios', requireTransportesAdmin, async (c) => {
+  const parsed = z
+    .object({
+      username: z.string().trim().min(3).max(40),
+      nombre: z.string().trim().min(2).max(80),
+      apellido: z.string().trim().min(2).max(80),
+      roleCode: z.enum(['ADMIN_TRANSPORTES', 'OPERADOR_TRANSPORTES', 'CONDUCTOR']).default('OPERADOR_TRANSPORTES'),
+      password: z.string().optional(),
+    })
+    .safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throw new BadRequestError(parsed.error.issues[0]?.message ?? 'Datos inválidos.');
+  return c.json(await createTransportesUsuario(parsed.data), 201);
+});
+transportesRoutes.put('/usuarios/:username/permiso', requireTransportesAdmin, async (c) => {
+  const parsed = z
+    .object({
+      roleCode: z.enum(['ADMIN_TRANSPORTES', 'OPERADOR_TRANSPORTES', 'CONDUCTOR']).nullable().optional(),
+      active: z.boolean(),
+    })
+    .safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) throw new BadRequestError('Datos de permiso inválidos.');
+  return c.json(
+    await updateTransportesPermiso(c.req.param('username'), {
+      roleCode: parsed.data.roleCode ?? null,
+      active: parsed.data.active,
+    }),
+  );
+});

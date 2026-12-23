@@ -9,6 +9,7 @@ import { LoginPage } from './pages/LoginPage';
 import { ReportesPage } from './pages/ReportesPage';
 import { RutasEditorPage } from './pages/RutasEditorPage';
 import { UnidadesPage } from './pages/UnidadesPage';
+import { UsuariosPage } from './pages/UsuariosPage';
 import { ViajesPage } from './pages/ViajesPage';
 
 export function App() {
@@ -41,6 +42,7 @@ export function App() {
         <Route path="/escaner" element={<EscanerPage />} />
         <Route path="/unidades" element={<UnidadesPage />} />
         <Route path="/avisos" element={<AvisosPage />} />
+        <Route path="/usuarios" element={<UsuariosPage />} />
         <Route path="/reportes" element={<ReportesPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

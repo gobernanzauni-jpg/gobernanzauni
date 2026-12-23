@@ -10,6 +10,7 @@ import {
   Navigation,
   QrCode,
   Radio,
+  ShieldCheck,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -23,6 +24,7 @@ const navItems = [
   { to: '/escaner', label: 'Escáner QR', icon: QrCode },
   { to: '/unidades', label: 'Flota', icon: Bus },
   { to: '/avisos', label: 'Avisos', icon: Bell },
+  { to: '/usuarios', label: 'Usuarios', icon: ShieldCheck },
   { to: '/reportes', label: 'Reportes', icon: BarChart3 },
 ];
 

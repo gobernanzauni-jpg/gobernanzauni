@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import bcrypt from 'bcryptjs';
 import type { Sql, TransactionSql } from 'postgres';
 import { getSql, toNum } from '../../db/client.js';
 import {
@@ -771,42 +772,136 @@ export async function updateUnidad(
 }
 
 // =============================================================================
-// Daily Trips (servicio_traslado), Suspensions & Manual Replacement
+// Daily Trips (servicio_traslado), Auto-Generation, Suspensions & Replacement
 // =============================================================================
+function assertIsoDate(raw: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+    throw new BadRequestError('Fecha inválida. Usa formato YYYY-MM-DD.');
+  }
+  return raw;
+}
+
+/**
+ * Idempotently creates daily `servicio_traslado` rows for every active `ruta_sentido`
+ * on the given date, reusing the last assigned unit per variant (or active fleet fallback).
+ */
+export async function generarTrasladosParaFecha(fechaParam?: string | null): Promise<{
+  fecha: string;
+  creados: number;
+  existentes: number;
+  total: number;
+}> {
+  const fecha = assertIsoDate(fechaParam?.trim() || todayLima());
+  const result = await getSql().begin(async (tx) => {
+    // Advisory lock per date prevents duplicate trips under concurrent morning traffic
+    await tx`SELECT pg_advisory_xact_lock(hashtext(${`transportes_gen_${fecha}`}))`;
+
+    const [period, sentidos, existing, lastAsigRows, activeAsigs] = await Promise.all([
+      tx`SELECT id FROM core.academic_period WHERE active = TRUE LIMIT 1`,
+      tx`
+        SELECT rs.id AS ruta_sentido_id, r.slug
+        FROM transportes.ruta_sentido rs
+        JOIN transportes.ruta r ON r.id = rs.ruta_id
+        WHERE r.active = TRUE AND rs.active = TRUE
+        ORDER BY r.name ASC, rs.direction ASC
+      `,
+      tx`
+        SELECT ruta_sentido_id
+        FROM transportes.servicio_traslado
+        WHERE fecha = ${fecha}::date
+      `,
+      tx`
+        SELECT DISTINCT ON (ruta_sentido_id) ruta_sentido_id, asignacion_id
+        FROM transportes.servicio_traslado
+        WHERE asignacion_id IS NOT NULL
+        ORDER BY ruta_sentido_id, fecha DESC, id DESC
+      `,
+      tx`
+        SELECT a.id AS asignacion_id
+        FROM transportes.asignacion_unidad a
+        JOIN transportes.unidad u ON u.id = a.unidad_id
+        WHERE a.active = TRUE AND u.active = TRUE
+        ORDER BY u.codigo ASC, a.id ASC
+      `,
+    ]);
+
+    const periodId = period[0] ? toNum(period[0].id) : null;
+    const existingSet = new Set(existing.map((e) => toNum(e.ruta_sentido_id)));
+    const lastAsigMap = new Map<number, number>();
+    for (const row of lastAsigRows) {
+      if (row.asignacion_id) lastAsigMap.set(toNum(row.ruta_sentido_id), toNum(row.asignacion_id));
+    }
+    const fallbackAsigs = activeAsigs.map((a) => toNum(a.asignacion_id));
+
+    let creados = 0;
+    let fallbackIdx = 0;
+    for (const s of sentidos) {
+      const rsId = toNum(s.ruta_sentido_id);
+      if (existingSet.has(rsId)) continue;
+      const asignacionId =
+        lastAsigMap.get(rsId) ??
+        (fallbackAsigs.length > 0 ? fallbackAsigs[fallbackIdx++ % fallbackAsigs.length] : null);
+      await tx`
+        INSERT INTO transportes.servicio_traslado (fecha, period_id, ruta_sentido_id, asignacion_id, estado_traslado)
+        VALUES (${fecha}::date, ${periodId}, ${rsId}, ${asignacionId}, 'programado')
+      `;
+      creados++;
+    }
+
+    const existentes = existingSet.size;
+    return { fecha, creados, existentes, total: existentes + creados };
+  });
+
+  if (result.creados > 0) {
+    trasladosCache.delete(fecha);
+  }
+  return result;
+}
+
 export async function listTraslados(fechaParam?: string | null) {
-  const fecha = fechaParam?.trim() || todayLima();
+  const fecha = assertIsoDate(fechaParam?.trim() || todayLima());
   const cached = trasladosCache.get(fecha);
   if (cached && cached.expiresAt > Date.now()) {
     return cached.value;
   }
   const sql = getSql();
-  const [umbralSinSenal, rows] = await Promise.all([
+  const queryRows = () => sql`
+    SELECT
+      t.id, t.fecha::text AS fecha, t.estado_traslado AS "estadoTraslado",
+      t.started_at AS "startedAt", t.closed_at AS "closedAt",
+      rs.id AS "rutaSentidoId", rs.direction, rs.punto_uni AS "puntoUni",
+      rs.hora_partida::text AS "horaPartida", rs.horario_por_confirmar AS "horarioPorConfirmar",
+      rs.nota_horario AS "notaHorario",
+      r.id AS "rutaId", r.slug AS "rutaSlug", r.name AS "rutaNombre", r.color_hex AS "colorHex",
+      av.unidad_id AS "unidadId", av.unidad_codigo AS "unidadCodigo", av.unidad_placa AS "unidadPlaca",
+      av.aforo_referencial AS "aforoReferencial", av.ocupacion_actual AS "ocupacionActual",
+      av.porcentaje_aforo AS "porcentajeAforo", av.sobre_aforo AS "sobreAforo",
+      pu.lat, pu.lon, pu.speed_kmh AS "speedKmh", pu.heading, pu.source, pu.updated_at AS "posUpdatedAt",
+      s.motivo AS "suspensionMotivo"
+    FROM transportes.servicio_traslado t
+    JOIN transportes.ruta_sentido rs ON rs.id = t.ruta_sentido_id
+    JOIN transportes.ruta r ON r.id = rs.ruta_id
+    LEFT JOIN transportes.aforo_vivo av ON av.traslado_id = t.id
+    LEFT JOIN transportes.posicion_unidad pu ON pu.traslado_id = t.id
+    LEFT JOIN LATERAL (
+      SELECT motivo FROM transportes.suspension WHERE traslado_id = t.id ORDER BY id DESC LIMIT 1
+    ) s ON TRUE
+    WHERE t.fecha = ${fecha}::date
+    ORDER BY r.name ASC, rs.direction ASC
+  `;
+
+  let [umbralSinSenal, rows] = await Promise.all([
     getNumericParam('umbral_sin_senal_seg', 60, sql),
-    sql`
-      SELECT
-        t.id, t.fecha::text AS fecha, t.estado_traslado AS "estadoTraslado",
-        t.started_at AS "startedAt", t.closed_at AS "closedAt",
-        rs.id AS "rutaSentidoId", rs.direction, rs.punto_uni AS "puntoUni",
-        rs.hora_partida::text AS "horaPartida", rs.horario_por_confirmar AS "horarioPorConfirmar",
-        rs.nota_horario AS "notaHorario",
-        r.id AS "rutaId", r.slug AS "rutaSlug", r.name AS "rutaNombre", r.color_hex AS "colorHex",
-        av.unidad_id AS "unidadId", av.unidad_codigo AS "unidadCodigo", av.unidad_placa AS "unidadPlaca",
-        av.aforo_referencial AS "aforoReferencial", av.ocupacion_actual AS "ocupacionActual",
-        av.porcentaje_aforo AS "porcentajeAforo", av.sobre_aforo AS "sobreAforo",
-        pu.lat, pu.lon, pu.speed_kmh AS "speedKmh", pu.heading, pu.source, pu.updated_at AS "posUpdatedAt",
-        s.motivo AS "suspensionMotivo"
-      FROM transportes.servicio_traslado t
-      JOIN transportes.ruta_sentido rs ON rs.id = t.ruta_sentido_id
-      JOIN transportes.ruta r ON r.id = rs.ruta_id
-      LEFT JOIN transportes.aforo_vivo av ON av.traslado_id = t.id
-      LEFT JOIN transportes.posicion_unidad pu ON pu.traslado_id = t.id
-      LEFT JOIN LATERAL (
-        SELECT motivo FROM transportes.suspension WHERE traslado_id = t.id ORDER BY id DESC LIMIT 1
-      ) s ON TRUE
-      WHERE t.fecha = ${fecha}::date
-      ORDER BY r.name ASC, rs.direction ASC
-    `,
+    queryRows(),
   ]);
+
+  // Auto-create today's trips once if midnight rolled over with no manual generation
+  if (rows.length === 0 && fecha === todayLima()) {
+    const gen = await generarTrasladosParaFecha(fecha);
+    if (gen.creados > 0) {
+      rows = await queryRows();
+    }
+  }
 
   const nowMs = Date.now();
   const mapped = rows.map((r) => {
@@ -1531,4 +1626,139 @@ export async function getCentroControlFeed(): Promise<CentroControlFeedDto> {
 
   feedCache = { value, expiresAt: Date.now() + DEFAULT_LIVE_TTL_MS };
   return value;
+}
+
+// =============================================================================
+// Staff & Role Grants Management (`core.role_grant` scope_area = 'TRANSPORTES')
+// =============================================================================
+export type TransportesRoleCode = 'ADMIN_TRANSPORTES' | 'OPERADOR_TRANSPORTES' | 'CONDUCTOR';
+
+const TEMP_PW_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789!@#$';
+
+function generateTempPassword(length = 12): string {
+  const bytes = crypto.randomBytes(length);
+  let out = '';
+  for (let i = 0; i < length; i++) {
+    out += TEMP_PW_CHARS[bytes[i] % TEMP_PW_CHARS.length];
+  }
+  return out;
+}
+
+export async function listTransportesUsuarios() {
+  const rows = await getSql()`
+    SELECT
+      u.id,
+      u.username,
+      u.nombre,
+      u.apellido,
+      u.rol AS "globalRol",
+      u.contrasena_por_defecto AS "contrasenaPorDefecto",
+      g.role_code AS "transportesRole",
+      g.status AS "grantStatus"
+    FROM public.usuarios u
+    LEFT JOIN LATERAL (
+      SELECT role_code, status
+      FROM core.role_grant
+      WHERE actor_id = u.username AND scope_area = 'TRANSPORTES'
+      ORDER BY (CASE WHEN status = 'ACTIVE' THEN 0 ELSE 1 END), id DESC
+      LIMIT 1
+    ) g ON TRUE
+    ORDER BY (CASE WHEN u.rol = 'ADMINISTRADOR' OR g.status = 'ACTIVE' THEN 0 ELSE 1 END), u.username ASC
+  `;
+  return rows.map((r) => ({
+    id: toNum(r.id),
+    username: String(r.username),
+    nombre: String(r.nombre),
+    apellido: String(r.apellido),
+    globalRol: String(r.globalRol),
+    contrasenaPorDefecto: Boolean(r.contrasenaPorDefecto),
+    transportesRole: r.transportesRole ? String(r.transportesRole) : null,
+    grantStatus: r.grantStatus ? String(r.grantStatus) : null,
+    hasAccess: String(r.globalRol) === 'ADMINISTRADOR' || String(r.grantStatus) === 'ACTIVE',
+  }));
+}
+
+export async function createTransportesUsuario(input: {
+  username: string;
+  nombre: string;
+  apellido: string;
+  roleCode: TransportesRoleCode;
+  password?: string;
+}) {
+  const username = input.username.trim().toLowerCase();
+  if (!/^[a-z0-9._-]{3,40}$/.test(username)) {
+    throw new BadRequestError('Usuario inválido (usa 3–40 caracteres: letras, números, punto, guión).');
+  }
+  const customPw = input.password?.trim();
+  if (customPw && customPw.length < 8) {
+    throw new BadRequestError('La contraseña debe tener al menos 8 caracteres.');
+  }
+  const plainPassword = customPw || generateTempPassword(12);
+  const hash = await bcrypt.hash(plainPassword, 10);
+
+  const created = await getSql().begin(async (tx) => {
+    const [exists] = await tx`SELECT id FROM public.usuarios WHERE LOWER(username) = ${username} LIMIT 1`;
+    if (exists) {
+      throw new ConflictError(`El usuario "${username}" ya existe. Asígnale permiso desde la lista.`);
+    }
+    const [userRow] = await tx`
+      INSERT INTO public.usuarios (username, password, nombre, apellido, rol, contrasena_por_defecto)
+      VALUES (${username}, ${hash}, ${input.nombre.trim()}, ${input.apellido.trim()}, 'USUARIO', ${!customPw})
+      RETURNING id, username, nombre, apellido, rol
+    `;
+    await tx`
+      INSERT INTO core.role_grant (actor_id, role_code, scope_area, status)
+      VALUES (${username}, ${input.roleCode}, 'TRANSPORTES', 'ACTIVE')
+    `;
+    return userRow;
+  });
+
+  return {
+    id: toNum(created.id),
+    username: String(created.username),
+    nombre: String(created.nombre),
+    apellido: String(created.apellido),
+    globalRol: String(created.rol),
+    transportesRole: input.roleCode,
+    grantStatus: 'ACTIVE',
+    hasAccess: true,
+    temporaryPassword: customPw ? null : plainPassword,
+  };
+}
+
+export async function updateTransportesPermiso(
+  rawUsername: string,
+  input: { roleCode: TransportesRoleCode | null; active: boolean },
+) {
+  const username = rawUsername.trim();
+  const sql = getSql();
+  const [user] = await sql`SELECT id, username, rol FROM public.usuarios WHERE username = ${username} LIMIT 1`;
+  if (!user) throw new NotFoundError('Usuario no encontrado.');
+
+  if (!input.active && String(user.rol) === 'ADMINISTRADOR') {
+    throw new BadRequestError('Un ADMINISTRADOR global mantiene acceso por política del sistema.');
+  }
+
+  await sql.begin(async (tx) => {
+    await tx`
+      UPDATE core.role_grant
+      SET status = 'REVOKED', ends_at = NOW()
+      WHERE actor_id = ${username} AND scope_area = 'TRANSPORTES' AND status = 'ACTIVE'
+    `;
+    if (input.active) {
+      const roleCode = input.roleCode ?? 'OPERADOR_TRANSPORTES';
+      await tx`
+        INSERT INTO core.role_grant (actor_id, role_code, scope_area, status)
+        VALUES (${username}, ${roleCode}, 'TRANSPORTES', 'ACTIVE')
+      `;
+    }
+  });
+
+  return {
+    ok: true,
+    username,
+    transportesRole: input.active ? input.roleCode ?? 'OPERADOR_TRANSPORTES' : null,
+    grantStatus: input.active ? 'ACTIVE' : 'REVOKED',
+    hasAccess: String(user.rol) === 'ADMINISTRADOR' || input.active,
+  };
 }

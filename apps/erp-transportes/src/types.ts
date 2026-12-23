@@ -193,3 +193,18 @@ export interface CentroControlFeedDto {
   }>;
   subidasHoyTotal: number;
 }
+
+export type TransportesRoleCode = 'ADMIN_TRANSPORTES' | 'OPERADOR_TRANSPORTES' | 'CONDUCTOR';
+
+export interface TransportesUsuarioDto {
+  id: number;
+  username: string;
+  nombre: string;
+  apellido: string;
+  globalRol: string;
+  contrasenaPorDefecto?: boolean;
+  transportesRole: TransportesRoleCode | null;
+  grantStatus: string | null;
+  hasAccess: boolean;
+  temporaryPassword?: string | null;
+}
