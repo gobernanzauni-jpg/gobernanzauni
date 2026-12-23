@@ -52,7 +52,7 @@ services:
       - key: JWT_SECRET
         generateValue: true
       - key: CORS_ALLOWED_ORIGINS
-        value: https://erp-comedor.onrender.com,https://erp-transportes.onrender.com,http://localhost:5173,http://localhost:5174
+        value: https://erp-comedor.onrender.com,https://erp-transportes.onrender.com,https://erp-transportes-bznv.onrender.com,http://localhost:5173,http://localhost:5174
 
   # ---------------------------------------------------------------------------
   # 2. ERP Comedor (Static Site gratuito — React + Vite + TS)
