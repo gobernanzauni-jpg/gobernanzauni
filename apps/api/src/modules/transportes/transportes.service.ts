@@ -16,13 +16,21 @@ type CacheEntry<T> = { value: T; expiresAt: number };
 
 const DEFAULT_RUTAS_TTL_MS = 60_000;
 const DEFAULT_LIVE_TTL_MS = 3_000;
+const DEFAULT_PARAM_TTL_MS = 30_000;
+const DEFAULT_AVISOS_TTL_MS = 15_000;
 
 let rutasCache: CacheEntry<{ versionTag: string; rutas: RutaCompletaDto[] }> | null = null;
 const livePosCache = new Map<number, CacheEntry<LivePosicionDto | null>>();
+const trasladosCache = new Map<string, CacheEntry<unknown[]>>();
+const paramCache = new Map<string, CacheEntry<number>>();
+let avisosCache: CacheEntry<Array<Record<string, unknown>>> | null = null;
 
 export function invalidateTransportesCache(): void {
   rutasCache = null;
   livePosCache.clear();
+  trasladosCache.clear();
+  paramCache.clear();
+  avisosCache = null;
 }
 
 export interface RutaStopDto {
@@ -202,9 +210,15 @@ export async function getParametros(sqlClient: SqlLike = getSql()) {
 }
 
 async function getNumericParam(key: string, fallback: number, sqlClient: SqlLike = getSql()): Promise<number> {
+  const hit = paramCache.get(key);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.value;
+  }
   const [row] = await sqlClient`SELECT value FROM transportes.parametro WHERE key = ${key} LIMIT 1`;
   const n = Number(row?.value);
-  return Number.isFinite(n) && n > 0 ? n : fallback;
+  const value = Number.isFinite(n) && n > 0 ? n : fallback;
+  paramCache.set(key, { value, expiresAt: Date.now() + DEFAULT_PARAM_TTL_MS });
+  return value;
 }
 
 export async function updateParametro(key: string, value: string) {
@@ -731,6 +745,10 @@ export async function updateUnidad(
 // =============================================================================
 export async function listTraslados(fechaParam?: string | null) {
   const fecha = fechaParam?.trim() || todayLima();
+  const cached = trasladosCache.get(fecha);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
   const sql = getSql();
   const [umbralSinSenal, rows] = await Promise.all([
     getNumericParam('umbral_sin_senal_seg', 60, sql),
@@ -761,13 +779,15 @@ export async function listTraslados(fechaParam?: string | null) {
   ]);
 
   const nowMs = Date.now();
-  return rows.map((r) => {
+  const mapped = rows.map((r) => {
     const posUpdatedAt = r.posUpdatedAt ? new Date(String(r.posUpdatedAt)).getTime() : null;
     const ageSec = posUpdatedAt ? Math.max(0, Math.round((nowMs - posUpdatedAt) / 1000)) : null;
     return {
       id: toNum(r.id),
       fecha: String(r.fecha),
       estadoTraslado: String(r.estadoTraslado),
+      startedAt: r.startedAt ? new Date(String(r.startedAt)).toISOString() : null,
+      closedAt: r.closedAt ? new Date(String(r.closedAt)).toISOString() : null,
       rutaId: toNum(r.rutaId),
       rutaSentidoId: toNum(r.rutaSentidoId),
       rutaSlug: String(r.rutaSlug),
@@ -801,6 +821,8 @@ export async function listTraslados(fechaParam?: string | null) {
           : null,
     };
   });
+  trasladosCache.set(fecha, { value: mapped, expiresAt: Date.now() + DEFAULT_LIVE_TTL_MS });
+  return mapped;
 }
 
 export async function suspendTraslado(trasladoId: number, motivo: string, actor: string) {
@@ -948,6 +970,7 @@ export async function ingestPosicion(input: {
   });
 
   livePosCache.delete(input.trasladoId);
+  trasladosCache.clear();
   return { ok: true, trasladoId: input.trasladoId, currentStopId: nearestId, etaNextStopSec: etaSec };
 }
 
@@ -1156,6 +1179,7 @@ export async function registrarLectura(input: {
   }
 
   livePosCache.delete(input.trasladoId);
+  trasladosCache.clear();
   const [aforo] = await sql`
     SELECT aforo_referencial AS "aforoReferencial", ocupacion_actual AS "ocupacionActual",
            porcentaje_aforo AS "porcentajeAforo", sobre_aforo AS "sobreAforo"
@@ -1277,23 +1301,21 @@ export async function createAvisoParadero(
 
 export async function listAvisos(rutaId?: number | null, studentId?: number) {
   const sql = getSql();
-  const rows = rutaId
-    ? await sql`
-        SELECT a.id, a.ruta_id AS "rutaId", r.name AS "rutaNombre", a.titulo, a.mensaje, a.severidad, a.activo, a.created_at AS "createdAt"
-        FROM transportes.aviso a
-        LEFT JOIN transportes.ruta r ON r.id = a.ruta_id
-        WHERE a.activo = TRUE AND (a.ruta_id IS NULL OR a.ruta_id = ${rutaId})
-        ORDER BY a.created_at DESC
-        LIMIT 30
-      `
-    : await sql`
-        SELECT a.id, a.ruta_id AS "rutaId", r.name AS "rutaNombre", a.titulo, a.mensaje, a.severidad, a.activo, a.created_at AS "createdAt"
-        FROM transportes.aviso a
-        LEFT JOIN transportes.ruta r ON r.id = a.ruta_id
-        WHERE a.activo = TRUE
-        ORDER BY a.created_at DESC
-        LIMIT 30
-      `;
+  let allRows: Array<Record<string, unknown>>;
+  if (avisosCache && avisosCache.expiresAt > Date.now()) {
+    allRows = avisosCache.value;
+  } else {
+    allRows = (await sql`
+      SELECT a.id, a.ruta_id AS "rutaId", r.name AS "rutaNombre", a.titulo, a.mensaje, a.severidad, a.activo, a.created_at AS "createdAt"
+      FROM transportes.aviso a
+      LEFT JOIN transportes.ruta r ON r.id = a.ruta_id
+      WHERE a.activo = TRUE
+      ORDER BY a.created_at DESC
+      LIMIT 30
+    `) as Array<Record<string, unknown>>;
+    avisosCache = { value: allRows, expiresAt: Date.now() + DEFAULT_AVISOS_TTL_MS };
+  }
+  const rows = rutaId ? allRows.filter((r) => r.rutaId === null || toNum(r.rutaId) === rutaId) : allRows;
 
   let readIds = new Set<number>();
   if (studentId && rows.length > 0) {
@@ -1330,6 +1352,7 @@ export async function createAviso(input: {
     VALUES (${input.rutaId ?? null}, ${input.titulo.trim()}, ${input.mensaje.trim()}, ${input.severidad ?? 'INFO'}, TRUE, ${input.createdBy})
     RETURNING id, ruta_id AS "rutaId", titulo, mensaje, severidad, activo, created_at AS "createdAt"
   `;
+  avisosCache = null;
   return row;
 }
 
