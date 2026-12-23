@@ -40,15 +40,18 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.BrightnessHigh
+import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DirectionsBus
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
-import androidx.compose.material.icons.rounded.Schedule
-import androidx.compose.material.icons.rounded.SwapHoriz
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -67,8 +70,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,23 +81,53 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import pe.edu.uni.entumano.core.designsystem.UniArchitecturalHero
 import pe.edu.uni.entumano.core.designsystem.UniPalette
 import pe.edu.uni.entumano.core.designsystem.UniTheme
 import pe.edu.uni.entumano.core.designsystem.uniCanvasTexture
 import pe.edu.uni.entumano.core.ui.UniBadgePill
+import pe.edu.uni.entumano.core.ui.UniBarcodeView
 import pe.edu.uni.entumano.core.ui.UniElevatedCard
 import pe.edu.uni.entumano.core.ui.UniGlassIconButton
+import pe.edu.uni.entumano.core.ui.UniPrimaryButton
 import pe.edu.uni.entumano.core.ui.UniSecondaryButton
 import pe.edu.uni.entumano.core.ui.UniTonalCard
 import pe.edu.uni.entumano.core.ui.UniVectorQrCode
-import pe.edu.uni.entumano.data.mock.TransportRoute
 import pe.edu.uni.entumano.data.mock.UniMockRepository
+import pe.edu.uni.entumano.data.remote.TransporteAvisoDto
+import pe.edu.uni.entumano.data.remote.TransporteCatalogoDto
+import pe.edu.uni.entumano.data.remote.TransporteQrDto
+import pe.edu.uni.entumano.data.remote.TransporteRutaDto
+import pe.edu.uni.entumano.data.remote.TransporteSentidoDto
+import pe.edu.uni.entumano.data.remote.TransporteStopDto
+import pe.edu.uni.entumano.data.remote.TransporteTrasladoDto
+import pe.edu.uni.entumano.data.remote.TransporteViajeDto
+import pe.edu.uni.entumano.data.remote.TransportesApiClient
 import pe.edu.uni.entumano.ui.TransporteSubTab
 import pe.edu.uni.entumano.ui.UniAppUiState
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+private fun parseColorHex(hex: String, fallback: Color = UniPalette.Guinda700): Color = runCatching {
+    Color(android.graphics.Color.parseColor(hex))
+}.getOrDefault(fallback)
+
+private fun formatLimaTime(iso: String?): String {
+    if (iso.isNullOrBlank()) return "Sin registro"
+    return runCatching {
+        val dt = Instant.parse(iso).atZone(ZoneId.of("America/Lima"))
+        dt.format(DateTimeFormatter.ofPattern("HH:mm"))
+    }.getOrDefault(iso.take(5))
+}
 
 @Composable
 fun TransporteScreen(
@@ -100,15 +135,107 @@ fun TransporteScreen(
     onSelectSubTab: (TransporteSubTab) -> Unit,
     onSelectRoute: (String) -> Unit,
     onSelectStop: (String) -> Unit,
+    onSelectDirection: (String) -> Unit,
     onToggleBrightness: () -> Unit,
+    onCatalogLoaded: (TransporteCatalogoDto) -> Unit,
+    onTrasladosLoaded: (List<TransporteTrasladoDto>) -> Unit,
+    onViajesLoaded: (List<TransporteViajeDto>) -> Unit,
+    onAvisosLoaded: (List<TransporteAvisoDto>) -> Unit,
+    onQrLoaded: (TransporteQrDto) -> Unit,
+    onHabilitadoLoaded: (Boolean) -> Unit,
+    onNotify: (String) -> Unit,
     onBackHome: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = UniTheme.colors
-    val route = UniMockRepository.transportRoutes.find { it.id == uiState.selectedRouteId }
-        ?: UniMockRepository.transportRoutes.first()
-    val activeStop = route.stops.find { it.name == uiState.selectedStopName }
-        ?: route.stops[route.stops.size / 2]
+    val scope = rememberCoroutineScope()
+    val token = uiState.authToken
+
+    // Live initial load + ETag catalog sync
+    suspend fun refreshAll(forceFull: Boolean = false) {
+        if (token.isNullOrBlank()) return
+        val cachedEtag = if (forceFull) null else uiState.transportesCatalogo?.etag
+        val meRes = TransportesApiClient.getMe(token)
+        if (meRes.ok && meRes.data != null) {
+            onHabilitadoLoaded(meRes.data.habilitado)
+        }
+        val catRes = TransportesApiClient.getRutas(token, cachedEtag)
+        if (catRes.ok && catRes.data != null) {
+            onCatalogLoaded(catRes.data)
+        }
+        val trRes = TransportesApiClient.getTraslados(token)
+        if (trRes.ok && trRes.data != null) {
+            onTrasladosLoaded(trRes.data)
+        }
+        val avRes = TransportesApiClient.getAvisos(token)
+        if (avRes.ok && avRes.data != null) {
+            onAvisosLoaded(avRes.data)
+        }
+        val vjRes = TransportesApiClient.getViajes(token)
+        if (vjRes.ok && vjRes.data != null) {
+            onViajesLoaded(vjRes.data)
+        }
+    }
+
+    LaunchedEffect(token) {
+        if (!token.isNullOrBlank()) {
+            refreshAll()
+        }
+    }
+
+    // Periodic live polling for GPS bus positions & occupancy (every 8s on Mi bus tab)
+    LaunchedEffect(token, uiState.activeTransporteTab) {
+        if (token.isNullOrBlank() || uiState.activeTransporteTab != TransporteSubTab.MI_BUS) return@LaunchedEffect
+        while (true) {
+            delay(8_000L)
+            val trRes = TransportesApiClient.getTraslados(token)
+            if (trRes.ok && trRes.data != null) {
+                onTrasladosLoaded(trRes.data)
+            }
+        }
+    }
+
+    // Derive active route (API live catalog first, graceful offline fallback to bundled mock)
+    val liveRutas = uiState.transportesCatalogo?.rutas.orEmpty()
+    val fallbackRoutes = UniMockRepository.transportRoutes
+    val selectedLiveRuta: TransporteRutaDto? = liveRutas.find { it.slug == uiState.selectedRouteId }
+        ?: liveRutas.firstOrNull()
+    val selectedFallback = fallbackRoutes.find { it.id == uiState.selectedRouteId } ?: fallbackRoutes.first()
+
+    val routeSlug = selectedLiveRuta?.slug ?: selectedFallback.id
+    val routeName = selectedLiveRuta?.name ?: selectedFallback.name
+    val routeZone = selectedLiveRuta?.zone ?: selectedFallback.zone
+    val routeColor = selectedLiveRuta?.colorHex?.let(::parseColorHex) ?: selectedFallback.color
+    val activeSentido: TransporteSentidoDto? = selectedLiveRuta?.sentido(uiState.transportesDirection)
+        ?: selectedLiveRuta?.ida
+
+    val activeTraslado: TransporteTrasladoDto? = uiState.transportesTraslados.firstOrNull {
+        it.rutaSlug == routeSlug && it.direction == uiState.transportesDirection
+    } ?: uiState.transportesTraslados.firstOrNull { it.rutaSlug == routeSlug }
+
+    val activeStopName = run {
+        val liveStops = activeSentido?.paraderos.orEmpty()
+        if (liveStops.isNotEmpty()) {
+            liveStops.find { it.name == uiState.selectedStopName }?.name ?: liveStops.first().name
+        } else {
+            selectedFallback.stops.find { it.name == uiState.selectedStopName }?.name
+                ?: selectedFallback.stops.first().name
+        }
+    }
+
+    val headerSubtitle = if (activeTraslado?.unidadCodigo != null) {
+        "$routeName · ${activeTraslado.unidadCodigo} (${uiState.transportesDirection})"
+    } else {
+        "$routeName · ${uiState.transportesDirection}"
+    }
+
+    val badgeText = when {
+        activeTraslado?.estadoTraslado == "en_curso" -> "En curso"
+        activeTraslado?.estadoTraslado == "suspendido" -> "Suspendido"
+        activeTraslado?.posicion?.sinSenal == true -> "Sin señal"
+        activeSentido != null -> "Salida ${activeSentido.horaPartida}"
+        else -> "${selectedFallback.etaMinutes} min"
+    }
 
     Column(
         modifier = modifier
@@ -141,16 +268,16 @@ fun TransporteScreen(
                             color = Color.White,
                         )
                         Text(
-                            text = "${route.name} · Unidad ${route.unitCode}",
+                            text = headerSubtitle,
                             style = MaterialTheme.typography.bodySmall,
                             color = UniPalette.Dorado200,
                         )
                     }
                     UniBadgePill(
-                        text = "${route.etaMinutes} min",
+                        text = badgeText,
                         containerColor = Color.White.copy(alpha = 0.16f),
                         contentColor = Color.White,
-                        showPulseDot = true,
+                        showPulseDot = activeTraslado?.estadoTraslado == "en_curso",
                     )
                 }
 
@@ -193,26 +320,60 @@ fun TransporteScreen(
 
         when (uiState.activeTransporteTab) {
             TransporteSubTab.MI_BUS -> MiBusView(
-                route = route,
-                selectedStopName = activeStop.name,
+                liveRutas = liveRutas,
+                selectedRouteSlug = routeSlug,
+                selectedRouteName = routeName,
+                selectedRouteZone = routeZone,
+                selectedRouteColor = routeColor,
+                direction = uiState.transportesDirection,
+                activeSentido = activeSentido,
+                activeTraslado = activeTraslado,
+                traslados = uiState.transportesTraslados,
+                avisos = uiState.transportesAvisos,
+                selectedStopName = activeStopName,
+                authToken = token,
                 onSelectRoute = onSelectRoute,
-                onSelectStop = onSelectStop,
+                onSelectStop = { stop ->
+                    onSelectStop(stop)
+                    val rId = selectedLiveRuta?.id
+                    val sId = activeSentido?.paraderos?.find { it.name == stop }?.id
+                    if (!token.isNullOrBlank() && rId != null) {
+                        scope.launch { TransportesApiClient.savePreferencias(token, rId, sId) }
+                    }
+                },
+                onSelectDirection = onSelectDirection,
+                onNotify = onNotify,
                 modifier = Modifier.weight(1f),
             )
-            TransporteSubTab.TICKET -> NightTicketView(
-                route = route,
-                selectedStopName = activeStop.name,
-                onSelectStop = onSelectStop,
-                modifier = Modifier.weight(1f),
-            )
+
             TransporteSubTab.MI_QR -> MiQrView(
+                uiState = uiState,
+                qrDto = uiState.transportesQr,
+                habilitado = uiState.transportesHabilitado,
                 brightBoost = uiState.scannerBrightBoost,
                 onToggleBrightness = onToggleBrightness,
+                onQrLoaded = onQrLoaded,
+                onNotify = onNotify,
                 modifier = Modifier.weight(1f),
             )
+
+            TransporteSubTab.MIS_VIAJES -> MisViajesView(
+                viajes = uiState.transportesViajes,
+                avisos = uiState.transportesAvisos,
+                onRefresh = { scope.launch { refreshAll(forceFull = true) } },
+                modifier = Modifier.weight(1f),
+            )
+
             TransporteSubTab.HORARIOS -> HorariosView(
-                route = route,
+                liveRutas = liveRutas,
+                selectedRouteSlug = routeSlug,
+                selectedRouteName = routeName,
+                selectedRouteZone = routeZone,
+                selectedRouteColor = routeColor,
+                direction = uiState.transportesDirection,
+                activeSentido = activeSentido,
                 onSelectRoute = onSelectRoute,
+                onSelectDirection = onSelectDirection,
                 modifier = Modifier.weight(1f),
             )
         }
@@ -222,37 +383,57 @@ fun TransporteScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MiBusView(
-    route: TransportRoute,
+    liveRutas: List<TransporteRutaDto>,
+    selectedRouteSlug: String,
+    selectedRouteName: String,
+    selectedRouteZone: String,
+    selectedRouteColor: Color,
+    direction: String,
+    activeSentido: TransporteSentidoDto?,
+    activeTraslado: TransporteTrasladoDto?,
+    traslados: List<TransporteTrasladoDto>,
+    avisos: List<TransporteAvisoDto>,
     selectedStopName: String,
+    authToken: String?,
     onSelectRoute: (String) -> Unit,
     onSelectStop: (String) -> Unit,
+    onSelectDirection: (String) -> Unit,
+    onNotify: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val c = UniTheme.colors
+    val scope = rememberCoroutineScope()
     var stopsExpanded by remember { mutableStateOf(false) }
     var panelMinimized by remember { mutableStateOf(false) }
     var showStopPicker by remember { mutableStateOf(false) }
+    var sendingAviso by remember { mutableStateOf(false) }
     var mapWebView by remember { mutableStateOf<WebView?>(null) }
 
+    val stopsList: List<TransporteStopDto> = activeSentido?.paraderos ?: emptyList()
+    val relevantAviso = avisos.firstOrNull { it.rutaId == null || it.rutaId == activeTraslado?.rutaId }
+
     Box(modifier = modifier.fillMaxSize()) {
-        // Full-width, full-height realistic street map with animated top-down UNI buses
         LimaStreetMapWebView(
-            routeId = route.id,
+            liveRutas = liveRutas,
+            traslados = traslados,
+            routeId = selectedRouteSlug,
             selectedStopName = selectedStopName,
+            direction = direction,
             onSelectRoute = onSelectRoute,
             onSelectStop = onSelectStop,
             onWebViewReady = { mapWebView = it },
             modifier = Modifier.fillMaxSize(),
         )
 
-        // Floating Route Chips & Telemetry Bar over top of map
+        // Floating controls at top of map
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter),
         ) {
             RouteChipRow(
-                selectedRouteId = route.id,
+                liveRutas = liveRutas,
+                selectedRouteSlug = selectedRouteSlug,
                 onSelectRoute = onSelectRoute,
             )
 
@@ -263,13 +444,48 @@ private fun MiBusView(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                UniBadgePill(
-                    text = "${route.unitCode} · ${route.plate} · ${route.occupancy}/${route.capacity}",
-                    containerColor = c.cardElevated.copy(alpha = 0.95f),
-                    contentColor = c.textPrimary,
-                    leadingIcon = Icons.Rounded.DirectionsBus,
-                    showPulseDot = true,
-                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // IDA / RETORNO quick toggle
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = c.cardElevated.copy(alpha = 0.96f),
+                        border = BorderStroke(1.dp, c.borderSubtle),
+                        shadowElevation = 3.dp,
+                    ) {
+                        Row {
+                            listOf("IDA", "RETORNO").forEach { dir ->
+                                val active = direction == dir
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) selectedRouteColor else Color.Transparent)
+                                        .clickable { onSelectDirection(dir) }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = if (dir == "IDA") "Ida" else "Retorno",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (active) Color.White else c.textSecondary,
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (activeTraslado != null) {
+                        UniBadgePill(
+                            text = "${activeTraslado.unidadCodigo ?: "Bus"} · ${activeTraslado.ocupacionActual}/${activeTraslado.aforoReferencial}",
+                            containerColor = if (activeTraslado.sobreAforo) {
+                                c.warningSoft.copy(alpha = 0.96f)
+                            } else {
+                                c.cardElevated.copy(alpha = 0.95f)
+                            },
+                            contentColor = if (activeTraslado.sobreAforo) c.warningText else c.textPrimary,
+                            leadingIcon = Icons.Rounded.DirectionsBus,
+                            showPulseDot = activeTraslado.estadoTraslado == "en_curso",
+                        )
+                    }
+                }
 
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     MapControlPill(
@@ -285,14 +501,44 @@ private fun MiBusView(
                     MapControlPill(
                         icon = Icons.Rounded.MyLocation,
                         contentDescription = "Centrar ruta",
-                        tint = route.color,
+                        tint = selectedRouteColor,
                         onClick = { mapWebView?.evaluateJavascript("window.recenterRoute()", null) },
                     )
                 }
             }
+
+            if (relevantAviso != null) {
+                Surface(
+                    modifier = Modifier
+                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                        .fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    color = c.warningSoft.copy(alpha = 0.95f),
+                    border = BorderStroke(1.dp, UniPalette.Dorado400),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Campaign,
+                            contentDescription = null,
+                            tint = c.warningText,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "${relevantAviso.titulo}: ${relevantAviso.mensaje}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.warningText,
+                            maxLines = 2,
+                        )
+                    }
+                }
+            }
         }
 
-        // Collapsible Floating Route Sheet docked at bottom over the map
+        // Bottom docked panel
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -327,24 +573,31 @@ private fun MiBusView(
                                 modifier = Modifier
                                     .size(10.dp)
                                     .clip(CircleShape)
-                                    .background(route.color),
+                                    .background(selectedRouteColor),
                             )
                             Text(
-                                text = route.name,
+                                text = selectedRouteName,
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = c.textPrimary,
                             )
-                            UniBadgePill(
-                                text = "Llega en ${route.etaMinutes} min",
-                                containerColor = route.color.copy(alpha = 0.14f),
-                                contentColor = route.color,
-                                showPulseDot = true,
-                            )
+                            if (activeTraslado?.sobreAforo == true) {
+                                UniBadgePill(
+                                    text = "Sobre aforo (ref.)",
+                                    containerColor = c.warningSoft,
+                                    contentColor = c.warningText,
+                                )
+                            } else if (activeTraslado?.posicion?.source == "SIMULATED") {
+                                UniBadgePill(
+                                    text = "GPS Sim",
+                                    containerColor = selectedRouteColor.copy(alpha = 0.14f),
+                                    contentColor = selectedRouteColor,
+                                )
+                            }
                         }
                         if (!panelMinimized) {
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = "${route.zone} · Paradero: $selectedStopName",
+                                text = "$selectedRouteZone · Paradero: $selectedStopName",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = c.textSecondary,
                             )
@@ -378,7 +631,7 @@ private fun MiBusView(
                 }
 
                 AnimatedVisibility(visible = !panelMinimized) {
-                    Column(modifier = Modifier.padding(top = 12.dp)) {
+                    Column(modifier = Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -396,7 +649,7 @@ private fun MiBusView(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                                 ) {
-                                    Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = route.color)
+                                    Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = selectedRouteColor)
                                     Column {
                                         Text(text = "Tu paradero", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
                                         Text(text = selectedStopName, style = MaterialTheme.typography.titleSmall, color = c.textPrimary)
@@ -405,31 +658,54 @@ private fun MiBusView(
                                 Text(
                                     text = "Cambiar",
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = route.color,
+                                    color = selectedRouteColor,
                                 )
                             }
                         }
 
-                        Spacer(Modifier.height(8.dp))
+                        if (activeTraslado != null && !authToken.isNullOrBlank()) {
+                            val selectedStopObj = stopsList.find { it.name == selectedStopName }
+                            UniSecondaryButton(
+                                text = if (sendingAviso) "Enviando aviso…" else "Avisar: estoy en el paradero",
+                                icon = Icons.Rounded.NotificationsActive,
+                                onClick = {
+                                    if (sendingAviso || selectedStopObj == null) return@UniSecondaryButton
+                                    sendingAviso = true
+                                    scope.launch {
+                                        val res = TransportesApiClient.enviarAvisoParadero(
+                                            authToken,
+                                            activeTraslado.id,
+                                            selectedStopObj.id,
+                                        )
+                                        sendingAviso = false
+                                        onNotify(
+                                            if (res.ok) res.data ?: "Aviso enviado al conductor."
+                                            else res.errorMessage ?: "No se pudo avisar.",
+                                        )
+                                    }
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
 
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable { stopsExpanded = !stopsExpanded }
-                                .padding(vertical = 4.dp),
+                                .padding(vertical = 2.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text(
-                                text = "Ver recorrido completo (${route.stops.size} paraderos)",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = route.color,
+                                text = "Paraderos (${stopsList.size}) · Salida ${activeSentido?.horaPartida ?: "--:--"}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = c.textSecondary,
                             )
-                            Icon(
-                                imageVector = if (stopsExpanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                                contentDescription = null,
-                                tint = route.color,
+                            Text(
+                                text = if (stopsExpanded) "Ocultar" else "Ver lista",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = selectedRouteColor,
                             )
                         }
 
@@ -437,43 +713,28 @@ private fun MiBusView(
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(max = 180.dp)
-                                    .verticalScroll(rememberScrollState())
-                                    .padding(top = 6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                    .heightIn(max = 170.dp)
+                                    .verticalScroll(rememberScrollState()),
                             ) {
-                                route.stops.forEachIndexed { idx, stop ->
-                                    val isChosen = stop.name == selectedStopName
+                                stopsList.forEach { stop ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(if (isChosen) route.color.copy(alpha = 0.10f) else Color.Transparent)
-                                            .clickable { onSelectStop(stop.name) }
-                                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                                            .clickable {
+                                                onSelectStop(stop.name)
+                                                stopsExpanded = false
+                                            }
+                                            .padding(vertical = 6.dp),
                                         horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically,
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(if (isChosen) 10.dp else 7.dp)
-                                                    .clip(CircleShape)
-                                                    .background(if (isChosen) route.color else c.textMuted.copy(alpha = 0.5f)),
-                                            )
-                                            Text(
-                                                text = "${idx + 1}. ${stop.name}",
-                                                style = MaterialTheme.typography.bodySmall.copy(
-                                                    fontWeight = if (isChosen) FontWeight.Bold else FontWeight.Normal,
-                                                ),
-                                                color = if (isChosen) route.color else c.textPrimary,
-                                            )
-                                        }
                                         Text(
-                                            text = "${stop.ingresoTime} / ${stop.salidaTime}",
+                                            text = "${stop.seqOrder}. ${stop.name}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (stop.name == selectedStopName) selectedRouteColor else c.textPrimary,
+                                            fontWeight = if (stop.name == selectedStopName) FontWeight.Bold else FontWeight.Normal,
+                                        )
+                                        Text(
+                                            text = stop.scheduledTime ?: "+${stop.minutesFromStart.toInt()}m",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = c.textMuted,
                                         )
@@ -488,25 +749,22 @@ private fun MiBusView(
     }
 
     if (showStopPicker) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
             onDismissRequest = { showStopPicker = false },
-            sheetState = sheetState,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
             containerColor = c.cardElevated,
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
+                    .padding(bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    text = "Selecciona tu paradero · ${route.name}",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = c.textPrimary,
-                )
-                route.stops.forEach { stop ->
+                Text(text = "Elegir paradero ($direction)", style = MaterialTheme.typography.titleLarge, color = c.textPrimary)
+                stopsList.forEach { stop ->
                     val chosen = stop.name == selectedStopName
                     Surface(
                         onClick = {
@@ -514,31 +772,526 @@ private fun MiBusView(
                             showStopPicker = false
                         },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (chosen) route.color.copy(alpha = 0.14f) else c.cardTonal,
-                        border = BorderStroke(1.dp, if (chosen) route.color else c.borderSubtle),
+                        color = if (chosen) selectedRouteColor.copy(alpha = 0.14f) else c.cardTonal,
+                        border = BorderStroke(1.dp, if (chosen) selectedRouteColor else c.borderSubtle),
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp, vertical = 11.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(text = "${stop.seqOrder}. ${stop.name}", style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
+                            Text(text = stop.scheduledTime ?: "--:--", style = MaterialTheme.typography.labelMedium, color = selectedRouteColor)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiQrView(
+    uiState: UniAppUiState,
+    qrDto: TransporteQrDto?,
+    habilitado: Boolean,
+    brightBoost: Boolean,
+    onToggleBrightness: () -> Unit,
+    onQrLoaded: (TransporteQrDto) -> Unit,
+    onNotify: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = UniTheme.colors
+    val scope = rememberCoroutineScope()
+    val token = uiState.authToken
+    var remainingSec by remember(qrDto?.qrToken) { mutableIntStateOf(qrDto?.ttlSec ?: 0) }
+    var loadingQr by remember { mutableStateOf(false) }
+
+    suspend fun fetchFreshQr() {
+        if (token.isNullOrBlank() || loadingQr) return
+        loadingQr = true
+        val res = TransportesApiClient.getMiCodigo(token)
+        loadingQr = false
+        if (res.ok && res.data != null) {
+            onQrLoaded(res.data)
+            remainingSec = res.data.ttlSec
+        } else {
+            onNotify(res.errorMessage ?: "No se pudo renovar tu QR.")
+        }
+    }
+
+    LaunchedEffect(token) {
+        if (!token.isNullOrBlank() && qrDto == null) {
+            fetchFreshQr()
+        }
+    }
+
+    // Countdown + auto-refresh opaque QR before expiring
+    LaunchedEffect(qrDto?.qrToken) {
+        if (qrDto == null) return@LaunchedEffect
+        remainingSec = qrDto.ttlSec
+        while (remainingSec > 0) {
+            delay(1_000L)
+            remainingSec--
+            if (remainingSec == 5) {
+                fetchFreshQr()
+                return@LaunchedEffect
+            }
+        }
+    }
+
+    val displayCode = uiState.studentCode.ifBlank { UniMockRepository.student.code }
+    val displayName = uiState.studentFullName.ifBlank { UniMockRepository.student.fullName }
+    val displayFaculty = uiState.studentFaculty.ifBlank { UniMockRepository.student.faculty }
+    val qrSeed = qrDto?.qrToken ?: "LOADING"
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        item {
+            UniElevatedCard(
+                containerColor = if (brightBoost) Color.White else c.cardElevated,
+                borderBrush = if (brightBoost) SolidColor(UniPalette.Dorado400) else null,
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    UniBadgePill(
+                        text = if (habilitado) "Matrícula ${uiState.periodCode} vigente" else "Sin matrícula vigente",
+                        containerColor = if (habilitado) c.successSoft else c.warningSoft,
+                        contentColor = if (habilitado) c.successText else c.warningText,
+                        leadingIcon = if (habilitado) Icons.Rounded.CheckCircle else Icons.Rounded.WarningAmber,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    if (qrDto != null) {
+                        UniVectorQrCode(
+                            seed = qrSeed,
+                            modifier = Modifier.size(200.dp),
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .size(200.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(c.cardTonal),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
-                                text = stop.name,
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontWeight = if (chosen) FontWeight.Bold else FontWeight.Normal,
-                                ),
-                                color = if (chosen) route.color else c.textPrimary,
-                            )
-                            Text(
-                                text = "Salida ${stop.salidaTime}",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = if (loadingQr) "Generando QR…" else "Toca renovar",
+                                style = MaterialTheme.typography.bodySmall,
                                 color = c.textMuted,
                             )
                         }
                     }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = if (qrDto != null) "QR dinámico sin datos personales · renueva en ${remainingSec}s" else "Sin conexión con servidor",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (brightBoost) UniPalette.InkSecondary else c.textMuted,
+                    )
+                    Spacer(Modifier.height(14.dp))
+
+                    // 1D Barcode fallback for physical barcode readers
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.86f)
+                            .background(Color.White, RoundedCornerShape(10.dp))
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                    ) {
+                        UniBarcodeView(
+                            code = displayCode,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(38.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = displayName,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = if (brightBoost) UniPalette.InkPrimary else c.textPrimary,
+                    )
+                    Text(
+                        text = "Código $displayCode · $displayFaculty",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (brightBoost) UniPalette.InkSecondary else c.textSecondary,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "Orden de llegada en mañana (IDA) y noche (RETORNO). Sin reserva ni ticket previo.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (brightBoost) UniPalette.InkMuted else c.textMuted,
+                    )
                 }
+            }
+        }
+
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                UniSecondaryButton(
+                    text = if (brightBoost) "Normal" else "Alto contraste",
+                    icon = Icons.Rounded.BrightnessHigh,
+                    onClick = onToggleBrightness,
+                    modifier = Modifier.weight(1f),
+                )
+                UniPrimaryButton(
+                    text = "Renovar QR",
+                    onClick = { scope.launch { fetchFreshQr() } },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MisViajesView(
+    viajes: List<TransporteViajeDto>,
+    avisos: List<TransporteAvisoDto>,
+    onRefresh: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = UniTheme.colors
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column {
+                    Text(
+                        text = "Mis viajes",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = c.textPrimary,
+                    )
+                    Text(
+                        text = "Historial real de embarques y bajadas (${viajes.size})",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textSecondary,
+                    )
+                }
+                Surface(
+                    onClick = onRefresh,
+                    shape = CircleShape,
+                    color = c.cardElevated,
+                    border = BorderStroke(1.dp, c.borderSubtle),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Refresh,
+                        contentDescription = "Actualizar viajes",
+                        tint = c.textPrimary,
+                        modifier = Modifier.padding(9.dp).size(18.dp),
+                    )
+                }
+            }
+        }
+
+        if (viajes.isEmpty()) {
+            item {
+                UniTonalCard {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.History,
+                            contentDescription = null,
+                            tint = c.textMuted,
+                            modifier = Modifier.size(32.dp),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "Aún no registras viajes en La Burra",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = c.textPrimary,
+                        )
+                        Text(
+                            text = "Muestra tu QR o carné al abordar para que aparezcan aquí.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.textMuted,
+                        )
+                    }
+                }
+            }
+        } else {
+            items(viajes, key = { it.id }) { v ->
+                val color = parseColorHex(v.colorHex)
+                UniElevatedCard {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(color))
+                            Text(
+                                text = "${v.rutaNombre} · ${v.direction}",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = c.textPrimary,
+                            )
+                        }
+                        UniBadgePill(
+                            text = v.fecha,
+                            containerColor = color.copy(alpha = 0.14f),
+                            contentColor = color,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = "SUBIDA", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                            Text(
+                                text = "${formatLimaTime(v.subidaAt)} · ${v.paraderoSubida}",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = c.textPrimary,
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.End) {
+                            Text(text = "BAJADA", style = MaterialTheme.typography.labelSmall, color = c.textMuted)
+                            Text(
+                                text = if (v.bajadaAt != null) "${formatLimaTime(v.bajadaAt)} · ${v.paraderoBajada}" else "Sin registro",
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                color = if (v.bajadaAt != null) c.textPrimary else c.textMuted,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        if (avisos.isNotEmpty()) {
+            item {
+                Text(
+                    text = "Avisos del servicio",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = c.textPrimary,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            items(avisos, key = { it.id }) { a ->
+                UniTonalCard {
+                    Text(
+                        text = "${a.rutaNombre} · ${a.severidad}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (a.severidad == "URGENTE") UniPalette.Guinda700 else c.textMuted,
+                    )
+                    Text(
+                        text = a.titulo,
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        color = c.textPrimary,
+                    )
+                    Text(
+                        text = a.mensaje,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = c.textSecondary,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HorariosView(
+    liveRutas: List<TransporteRutaDto>,
+    selectedRouteSlug: String,
+    selectedRouteName: String,
+    selectedRouteZone: String,
+    selectedRouteColor: Color,
+    direction: String,
+    activeSentido: TransporteSentidoDto?,
+    onSelectRoute: (String) -> Unit,
+    onSelectDirection: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = UniTheme.colors
+
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item {
+            RouteChipRow(
+                liveRutas = liveRutas,
+                selectedRouteSlug = selectedRouteSlug,
+                onSelectRoute = onSelectRoute,
+            )
+        }
+
+        item {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOf("IDA" to "Mañana (IDA)", "RETORNO" to "Noche (RETORNO)").forEach { (dir, label) ->
+                    val selected = direction == dir
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectDirection(dir) },
+                        label = { Text(label, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = selectedRouteColor,
+                            selectedLabelColor = Color.White,
+                        ),
+                    )
+                }
+            }
+        }
+
+        item {
+            UniElevatedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "$selectedRouteName · $direction",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = c.textPrimary,
+                        )
+                        Text(
+                            text = "$selectedRouteZone · Punto UNI: ${activeSentido?.puntoUni ?: "Coliseo UNI"}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = c.textSecondary,
+                        )
+                    }
+                    if (activeSentido?.horarioPorConfirmar == true) {
+                        UniBadgePill(
+                            text = "Por confirmar",
+                            containerColor = c.warningSoft,
+                            contentColor = c.warningText,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(c.cardTonal)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                ) {
+                    Text(
+                        text = "PARADERO",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textMuted,
+                        modifier = Modifier.weight(1.5f),
+                    )
+                    Text(
+                        text = "HORA EST.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textMuted,
+                        modifier = Modifier.weight(0.6f),
+                    )
+                    Text(
+                        text = "+MIN",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = c.textMuted,
+                        modifier = Modifier.weight(0.4f),
+                    )
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+                val stops = activeSentido?.paraderos.orEmpty()
+                stops.forEachIndexed { idx, stop ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "${stop.seqOrder}. ${stop.name}",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                            color = c.textPrimary,
+                            modifier = Modifier.weight(1.5f),
+                        )
+                        Text(
+                            text = stop.scheduledTime ?: "--:--",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = selectedRouteColor,
+                            modifier = Modifier.weight(0.6f),
+                        )
+                        Text(
+                            text = "+${stop.minutesFromStart.toInt()}m",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = c.textMuted,
+                            modifier = Modifier.weight(0.4f),
+                        )
+                    }
+                    if (idx < stops.lastIndex) {
+                        HorizontalDivider(color = c.borderSubtle.copy(alpha = 0.5f))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RouteChipRow(
+    liveRutas: List<TransporteRutaDto>,
+    selectedRouteSlug: String,
+    onSelectRoute: (String) -> Unit,
+) {
+    val c = UniTheme.colors
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (liveRutas.isNotEmpty()) {
+            items(liveRutas, key = { it.id }) { route ->
+                val selected = route.slug == selectedRouteSlug
+                val col = parseColorHex(route.colorHex)
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectRoute(route.slug) },
+                    label = { Text(text = route.name.removePrefix("Ruta "), style = MaterialTheme.typography.labelLarge) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = col,
+                        selectedLabelColor = Color.White,
+                        containerColor = c.cardElevated,
+                        labelColor = c.textSecondary,
+                    ),
+                )
+            }
+        } else {
+            items(UniMockRepository.transportRoutes, key = { it.id }) { route ->
+                val selected = route.id == selectedRouteSlug
+                FilterChip(
+                    selected = selected,
+                    onClick = { onSelectRoute(route.id) },
+                    label = { Text(text = route.shortName, style = MaterialTheme.typography.labelLarge) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = route.color,
+                        selectedLabelColor = Color.White,
+                        containerColor = c.cardElevated,
+                        labelColor = c.textSecondary,
+                    ),
+                )
             }
         }
     }
@@ -569,32 +1322,87 @@ private fun MapControlPill(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun LimaStreetMapWebView(
+    liveRutas: List<TransporteRutaDto>,
+    traslados: List<TransporteTrasladoDto>,
     routeId: String,
     selectedStopName: String,
+    direction: String,
     onSelectRoute: (String) -> Unit,
     onSelectStop: (String) -> Unit,
     onWebViewReady: (WebView) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
     var pageLoaded by remember { mutableStateOf(false) }
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
 
-    LaunchedEffect(pageLoaded, routeId, selectedStopName) {
+    // Push live API catalog into Leaflet WebView when loaded or updated
+    LaunchedEffect(pageLoaded, liveRutas) {
+        if (!pageLoaded || liveRutas.isEmpty()) return@LaunchedEffect
+        val geoObj = JSONObject()
+        val metaObj = JSONObject()
+        for (r in liveRutas) {
+            val rObj = JSONObject()
+            for ((key, s) in listOf("ida" to r.ida, "retorno" to r.retorno)) {
+                if (s == null) continue
+                val lineArr = JSONArray()
+                s.polyline.forEach { (lat, lon) ->
+                    lineArr.put(JSONArray().put(lat).put(lon))
+                }
+                val stopsArr = JSONArray()
+                s.paraderos.forEach { p ->
+                    stopsArr.put(JSONArray().put(p.name).put(p.lat).put(p.lon))
+                }
+                rObj.put(key, JSONObject().put("linea", lineArr).put("paraderos", stopsArr))
+            }
+            geoObj.put(r.slug, rObj)
+            metaObj.put(
+                r.slug,
+                JSONObject()
+                    .put("color", r.colorHex)
+                    .put("unit", r.slug.uppercase().take(3))
+                    .put("startOffset", 0.4),
+            )
+        }
+        webViewRef?.evaluateJavascript("window.applyLiveCatalog($geoObj, $metaObj)", null)
+    }
+
+    // Push live GPS positions from ERP simulator / hardware
+    LaunchedEffect(pageLoaded, traslados, direction) {
+        if (!pageLoaded) return@LaunchedEffect
+        val posObj = JSONObject()
+        for (t in traslados) {
+            val p = t.posicion ?: continue
+            if (t.direction != direction && posObj.has(t.rutaSlug)) continue
+            posObj.put(
+                t.rutaSlug,
+                JSONObject()
+                    .put("lat", p.lat)
+                    .put("lon", p.lon)
+                    .put("heading", p.heading)
+                    .put("unit", t.unidadCodigo ?: "BUS")
+                    .put("sinSenal", p.sinSenal),
+            )
+        }
+        if (posObj.length() > 0) {
+            webViewRef?.evaluateJavascript("window.setLiveBuses($posObj)", null)
+        }
+    }
+
+    LaunchedEffect(pageLoaded, routeId, selectedStopName, direction) {
         if (pageLoaded) {
             val safeStop = selectedStopName.replace("'", "\\'")
-            webViewRef?.evaluateJavascript("window.setRouteState('$routeId', '$safeStop', true)", null)
+            webViewRef?.evaluateJavascript("window.setRouteState('$routeId', '$safeStop', true, '$direction')", null)
         }
     }
 
     DisposableEffect(Unit) {
-        onDispose {
-            webViewRef?.destroy()
-        }
+        onDispose { webViewRef?.destroy() }
     }
 
     AndroidView(
         modifier = modifier,
-        factory = { context ->
+        factory = {
             WebView(context).apply {
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
@@ -603,7 +1411,7 @@ private fun LimaStreetMapWebView(
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 settings.allowFileAccess = true
-                settings.userAgentString = "UniEnTuManoAndroid/0.2 (https://uni.edu.pe)"
+                settings.userAgentString = "UniEnTuManoAndroid/0.4 (https://uni.edu.pe)"
                 addJavascriptInterface(
                     object {
                         @JavascriptInterface
@@ -641,432 +1449,21 @@ private fun LimaStreetMapWebView(
                                 assetName.endsWith(".css") -> "text/css"
                                 else -> "application/octet-stream"
                             }
-                            return try {
+                            return runCatching {
                                 WebResourceResponse(mime, "UTF-8", context.assets.open(assetName))
-                            } catch (e: Exception) {
-                                Log.e("BurraMap", "Missing asset $assetName", e)
-                                null
-                            }
+                            }.getOrNull()
                         }
                         return super.shouldInterceptRequest(view, request)
                     }
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         pageLoaded = true
-                        val safeStop = selectedStopName.replace("'", "\\'")
-                        view?.evaluateJavascript("window.setRouteState('$routeId', '$safeStop', true)", null)
+                        onWebViewReady(this@apply)
                     }
                 }
-                loadUrl("https://uni-map.local/burra_map.html")
                 webViewRef = this
-                onWebViewReady(this)
+                loadUrl("https://uni-map.local/burra_map.html")
             }
         },
     )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun NightTicketView(
-    route: TransportRoute,
-    selectedStopName: String,
-    onSelectStop: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val c = UniTheme.colors
-    var showStopSheet by remember { mutableStateOf(false) }
-    val stopObj = route.stops.find { it.name == selectedStopName } ?: route.stops.first()
-
-    LazyColumn(
-        modifier = modifier,
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item {
-            UniElevatedCard {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    UniBadgePill(
-                        text = "Ticket de la noche",
-                        containerColor = route.color.copy(alpha = 0.14f),
-                        contentColor = route.color,
-                        showPulseDot = true,
-                    )
-                    UniBadgePill(
-                        text = "Abre 16:00",
-                        containerColor = c.cardTonal,
-                        contentColor = c.textSecondary,
-                    )
-                }
-
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "${route.name} · ${route.zone}",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = c.textPrimary,
-                )
-                Spacer(Modifier.height(14.dp))
-
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(UniPalette.Guinda700),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .width(2.dp)
-                                .height(38.dp)
-                                .background(route.color.copy(alpha = 0.5f)),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .size(12.dp)
-                                .clip(CircleShape)
-                                .background(route.color),
-                        )
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                        Column {
-                            Text(
-                                text = "EMBARQUE EN UNI · 20:15",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = c.textMuted,
-                            )
-                            Text(
-                                text = route.departurePoint,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = c.textPrimary,
-                            )
-                        }
-                        Column {
-                            Text(
-                                text = "TU BAJADA · ${stopObj.salidaTime}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = c.textMuted,
-                            )
-                            Text(
-                                text = stopObj.name,
-                                style = MaterialTheme.typography.titleMedium,
-                                color = route.color,
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.height(16.dp))
-                UniSecondaryButton(
-                    text = "Cambiar paradero",
-                    icon = Icons.Rounded.SwapHoriz,
-                    contentColor = route.color,
-                    onClick = { showStopSheet = true },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        }
-
-        item {
-            UniTonalCard(containerColor = c.tealSoft, cornerRadius = 16.dp) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Rounded.Schedule, contentDescription = null, tint = c.tealText)
-                    Text(
-                        text = "Abordaje nocturno desde las 19:45. Presenta tu QR al subir a la unidad ${route.unitCode}.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = c.tealText,
-                    )
-                }
-            }
-        }
-    }
-
-    if (showStopSheet) {
-        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-        ModalBottomSheet(
-            onDismissRequest = { showStopSheet = false },
-            sheetState = sheetState,
-            containerColor = c.cardElevated,
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(text = "Elegir paradero de bajada", style = MaterialTheme.typography.titleLarge, color = c.textPrimary)
-                route.stops.dropLast(1).forEach { stop ->
-                    val chosen = stop.name == selectedStopName
-                    Surface(
-                        onClick = {
-                            onSelectStop(stop.name)
-                            showStopSheet = false
-                        },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (chosen) route.color.copy(alpha = 0.14f) else c.cardTonal,
-                        border = BorderStroke(1.dp, if (chosen) route.color else c.borderSubtle),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 11.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(text = stop.name, style = MaterialTheme.typography.bodyMedium, color = c.textPrimary)
-                            Text(text = stop.salidaTime, style = MaterialTheme.typography.labelMedium, color = route.color)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MiQrView(
-    brightBoost: Boolean,
-    onToggleBrightness: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val c = UniTheme.colors
-    val student = UniMockRepository.student
-
-    LazyColumn(
-        modifier = modifier,
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
-        item {
-            UniElevatedCard(
-                containerColor = if (brightBoost) Color.White else c.cardElevated,
-                borderBrush = if (brightBoost) SolidColor(UniPalette.Dorado400) else null,
-            ) {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    UniBadgePill(
-                        text = "Matrícula ${student.term} vigente",
-                        containerColor = c.successSoft,
-                        contentColor = c.successText,
-                        leadingIcon = Icons.Rounded.CheckCircle,
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    UniVectorQrCode(
-                        seed = "UNI-BURRA-${student.code}-2026-II",
-                        modifier = Modifier.size(205.dp),
-                    )
-                    Spacer(Modifier.height(14.dp))
-                    Text(
-                        text = student.fullName,
-                        style = MaterialTheme.typography.titleLarge,
-                        color = if (brightBoost) UniPalette.InkPrimary else c.textPrimary,
-                    )
-                    Text(
-                        text = "Código ${student.code} · ${student.faculty}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (brightBoost) UniPalette.InkSecondary else c.textSecondary,
-                    )
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = "Válido para embarque de ingreso (mañana) y retorno (noche).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (brightBoost) UniPalette.InkMuted else c.textMuted,
-                    )
-                }
-            }
-        }
-
-        item {
-            UniSecondaryButton(
-                text = if (brightBoost) "Desactivar modo escáner" else "Modo escáner (alto contraste)",
-                icon = Icons.Rounded.BrightnessHigh,
-                onClick = onToggleBrightness,
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-
-        item {
-            UniElevatedCard {
-                Text(
-                    text = "Mis viajes recientes",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = c.textPrimary,
-                )
-                Spacer(Modifier.height(10.dp))
-                UniMockRepository.nightTrips.forEachIndexed { idx, trip ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 6.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column {
-                            Text(
-                                text = "${trip.routeName} · ${trip.stopName}",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = c.textPrimary,
-                            )
-                            Text(
-                                text = trip.date,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = c.textMuted,
-                            )
-                        }
-                        UniBadgePill(
-                            text = trip.status,
-                            containerColor = c.successSoft,
-                            contentColor = c.successText,
-                        )
-                    }
-                    if (idx < UniMockRepository.nightTrips.lastIndex) {
-                        HorizontalDivider(color = c.borderSubtle.copy(alpha = 0.55f))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun HorariosView(
-    route: TransportRoute,
-    onSelectRoute: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val c = UniTheme.colors
-
-    LazyColumn(
-        modifier = modifier,
-        contentPadding = PaddingValues(bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        item {
-            RouteChipRow(
-                selectedRouteId = route.id,
-                onSelectRoute = onSelectRoute,
-            )
-        }
-
-        item {
-            UniElevatedCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp),
-            ) {
-                Text(
-                    text = "${route.name} · Paraderos",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = c.textPrimary,
-                )
-                Text(
-                    text = "${route.zone} · Punto UNI: ${route.departurePoint}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = c.textSecondary,
-                )
-                Spacer(Modifier.height(14.dp))
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(c.cardTonal)
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text = "PARADERO",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.textMuted,
-                        modifier = Modifier.weight(1.4f),
-                    )
-                    Text(
-                        text = "INGRESO",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.textMuted,
-                        modifier = Modifier.weight(0.6f),
-                    )
-                    Text(
-                        text = "SALIDA",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = c.textMuted,
-                        modifier = Modifier.weight(0.6f),
-                    )
-                }
-
-                Spacer(Modifier.height(4.dp))
-
-                route.stops.forEachIndexed { idx, stop ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = stop.name,
-                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                            color = c.textPrimary,
-                            modifier = Modifier.weight(1.4f),
-                        )
-                        Text(
-                            text = stop.ingresoTime,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = c.textSecondary,
-                            modifier = Modifier.weight(0.6f),
-                        )
-                        Text(
-                            text = stop.salidaTime,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = route.color,
-                            modifier = Modifier.weight(0.6f),
-                        )
-                    }
-                    if (idx < route.stops.lastIndex) {
-                        HorizontalDivider(color = c.borderSubtle.copy(alpha = 0.5f))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun RouteChipRow(
-    selectedRouteId: String,
-    onSelectRoute: (String) -> Unit,
-) {
-    val c = UniTheme.colors
-    LazyRow(
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        items(UniMockRepository.transportRoutes, key = { it.id }) { route ->
-            val selected = route.id == selectedRouteId
-            FilterChip(
-                selected = selected,
-                onClick = { onSelectRoute(route.id) },
-                label = {
-                    Text(
-                        text = route.shortName,
-                        style = MaterialTheme.typography.labelLarge,
-                    )
-                },
-                shape = RoundedCornerShape(12.dp),
-                colors = FilterChipDefaults.filterChipColors(
-                    selectedContainerColor = route.color,
-                    selectedLabelColor = Color.White,
-                    containerColor = c.cardElevated,
-                    labelColor = c.textSecondary,
-                ),
-            )
-        }
-    }
 }

@@ -121,6 +121,8 @@
 
     let activeRouteId = 'este';
     let activeStopName = 'Los Postes';
+    let activeDirection = 'ida';
+    let livePositions = null;
     const busMarkers = {};
 
     function drawArrows(linea) {
@@ -149,14 +151,29 @@
       }
     }
 
+    function getRouteLine(rid) {
+      const data = window.GEO[rid];
+      if (!data) return [];
+      const bucket = data[activeDirection] || data.ida || data.retorno;
+      return bucket ? bucket.linea || [] : [];
+    }
+
+    function getRouteStops(rid) {
+      const data = window.GEO[rid];
+      if (!data) return [];
+      const bucket = data[activeDirection] || data.ida || data.retorno;
+      return bucket ? bucket.paraderos || [] : [];
+    }
+
     function renderRoutes() {
       routesLayer.clearLayers();
       stopsLayer.clearLayers();
 
       Object.entries(window.GEO).forEach(([rid, data]) => {
-        const meta = ROUTE_META[rid];
+        const meta = ROUTE_META[rid] || { color: '#7A1610', unit: 'BUS', startOffset: 0.4 };
         const isSel = rid === activeRouteId;
-        const linea = data.ida.linea;
+        const linea = getRouteLine(rid);
+        if (!linea || linea.length < 2) return;
 
         L.polyline(linea, {
           color: meta.color,
@@ -178,7 +195,7 @@
 
           drawArrows(linea);
 
-          data.ida.paraderos.forEach(([name, lat, lon]) => {
+          getRouteStops(rid).forEach(([name, lat, lon]) => {
             const isMine = name === activeStopName;
             const circle = L.circleMarker([lat, lon], {
               radius: isMine ? 8 : 5,
@@ -222,11 +239,20 @@
 
     function updateBuses(elapsedSec) {
       Object.entries(window.GEO).forEach(([rid, data]) => {
-        const meta = ROUTE_META[rid];
+        const meta = ROUTE_META[rid] || { color: '#7A1610', unit: 'BUS', startOffset: 0.4 };
         const isMine = rid === activeRouteId;
-        const speed = 0.012;
-        const prog = (meta.startOffset + elapsedSec * speed) % 1.0;
-        const pos = interpolateOnLine(data.ida.linea, prog);
+        const live = livePositions && livePositions[rid];
+        let pos;
+        let label = meta.unit;
+        if (live && live.lat && live.lon) {
+          pos = { lat: live.lat, lon: live.lon, deg: live.heading || 0 };
+          label = live.unit || meta.unit;
+        } else {
+          const line = getRouteLine(rid);
+          const speed = 0.012;
+          const prog = ((meta.startOffset || 0.4) + elapsedSec * speed) % 1.0;
+          pos = interpolateOnLine(line, prog);
+        }
 
         let marker = busMarkers[rid];
         if (!marker) {
@@ -234,7 +260,7 @@
             zIndexOffset: isMine ? 1000 : 400,
             icon: L.divIcon({
               className: `bus-lima ${isMine ? 'mio' : ''}`,
-              html: `<div style="--c:${meta.color}">${BUS_SVG}<span class="bus-tag">${meta.unit}</span></div>`,
+              html: `<div style="--c:${meta.color}">${BUS_SVG}<span class="bus-tag">${label}</span></div>`,
               iconSize: [0, 0],
             }),
           }).on('click', () => {
@@ -251,26 +277,47 @@
           el.classList.toggle('mio', isMine);
           const wrap = el.querySelector('div');
           if (wrap) wrap.style.setProperty('--c', meta.color);
+          const tag = el.querySelector('.bus-tag');
+          if (tag) tag.textContent = label + (live && live.sinSenal ? ' ·?' : '');
           const rumbo = el.querySelector('.rumbo');
           if (rumbo) rumbo.style.transform = `rotate(${pos.deg}deg)`;
         }
       });
     }
 
-    window.setRouteState = function(rid, stopName, fitMap) {
-      activeRouteId = rid || 'este';
-      activeStopName = stopName || '';
+    window.applyLiveCatalog = function(geoObj, metaObj) {
+      if (geoObj && typeof geoObj === 'object' && Object.keys(geoObj).length > 0) {
+        window.GEO = geoObj;
+      }
+      if (metaObj && typeof metaObj === 'object') {
+        Object.assign(ROUTE_META, metaObj);
+      }
       renderRoutes();
       updateBuses((Date.now() - startTs) / 1000);
-      if (fitMap && window.GEO[activeRouteId]) {
-        const bounds = L.latLngBounds(window.GEO[activeRouteId].ida.linea);
+    };
+
+    window.setLiveBuses = function(posObj) {
+      livePositions = posObj || null;
+      updateBuses((Date.now() - startTs) / 1000);
+    };
+
+    window.setRouteState = function(rid, stopName, fitMap, dir) {
+      activeRouteId = rid || 'este';
+      activeStopName = stopName || '';
+      if (dir) activeDirection = dir.toLowerCase() === 'retorno' ? 'retorno' : 'ida';
+      renderRoutes();
+      updateBuses((Date.now() - startTs) / 1000);
+      const linea = getRouteLine(activeRouteId);
+      if (fitMap && linea.length >= 2) {
+        const bounds = L.latLngBounds(linea);
         map.fitBounds(bounds, { paddingTopLeft: [28, 128], paddingBottomRight: [28, 250], maxZoom: 14 });
       }
     };
 
     window.recenterRoute = function() {
-      if (window.GEO[activeRouteId]) {
-        const bounds = L.latLngBounds(window.GEO[activeRouteId].ida.linea);
+      const linea = getRouteLine(activeRouteId);
+      if (linea.length >= 2) {
+        const bounds = L.latLngBounds(linea);
         map.fitBounds(bounds, { paddingTopLeft: [28, 128], paddingBottomRight: [28, 250], maxZoom: 14 });
       }
     };
@@ -279,7 +326,8 @@
     window.zoomOut = () => map.zoomOut();
 
     map.on('zoomend', () => {
-      if (window.GEO[activeRouteId]) drawArrows(window.GEO[activeRouteId].ida.linea);
+      const linea = getRouteLine(activeRouteId);
+      if (linea.length >= 2) drawArrows(linea);
     });
 
     const startTs = Date.now();

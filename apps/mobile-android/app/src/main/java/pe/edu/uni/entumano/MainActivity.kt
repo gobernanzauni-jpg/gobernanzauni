@@ -325,8 +325,10 @@ fun UniEnTuManoApp() {
                                             uiState = uiState.copy(activeTransporteTab = sub)
                                         },
                                         onSelectRoute = { routeId ->
-                                            val newRoute = UniMockRepository.transportRoutes.find { it.id == routeId }
-                                            val defaultStop = newRoute?.stops?.firstOrNull()?.name ?: uiState.selectedStopName
+                                            val liveRuta = uiState.transportesCatalogo?.rutas?.find { it.slug == routeId }
+                                            val defaultStop = liveRuta?.sentido(uiState.transportesDirection)?.paraderos?.firstOrNull()?.name
+                                                ?: UniMockRepository.transportRoutes.find { it.id == routeId }?.stops?.firstOrNull()?.name
+                                                ?: uiState.selectedStopName
                                             uiState = uiState.copy(
                                                 selectedRouteId = routeId,
                                                 selectedStopName = defaultStop,
@@ -336,9 +338,31 @@ fun UniEnTuManoApp() {
                                             uiState = uiState.copy(selectedStopName = stop)
                                             notify("Paradero seleccionado: $stop")
                                         },
+                                        onSelectDirection = { dir ->
+                                            uiState = uiState.copy(transportesDirection = dir)
+                                        },
                                         onToggleBrightness = {
                                             uiState = uiState.copy(scannerBrightBoost = !uiState.scannerBrightBoost)
                                         },
+                                        onCatalogLoaded = { cat ->
+                                            uiState = uiState.copy(transportesCatalogo = cat)
+                                        },
+                                        onTrasladosLoaded = { tr ->
+                                            uiState = uiState.copy(transportesTraslados = tr)
+                                        },
+                                        onViajesLoaded = { vj ->
+                                            uiState = uiState.copy(transportesViajes = vj)
+                                        },
+                                        onAvisosLoaded = { av ->
+                                            uiState = uiState.copy(transportesAvisos = av)
+                                        },
+                                        onQrLoaded = { qr ->
+                                            uiState = uiState.copy(transportesQr = qr)
+                                        },
+                                        onHabilitadoLoaded = { ok ->
+                                            uiState = uiState.copy(transportesHabilitado = ok)
+                                        },
+                                        onNotify = ::notify,
                                         onBackHome = {
                                             uiState = uiState.copy(activeService = ActiveServiceView.NONE)
                                         },

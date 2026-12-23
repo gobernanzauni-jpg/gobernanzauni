@@ -7,6 +7,11 @@ import pe.edu.uni.entumano.data.mock.StudentProfileMode
 import pe.edu.uni.entumano.data.remote.LiveAsistenciaDto
 import pe.edu.uni.entumano.data.remote.LiveComedorHoyDto
 import pe.edu.uni.entumano.data.remote.LiveComedorServicioDto
+import pe.edu.uni.entumano.data.remote.TransporteAvisoDto
+import pe.edu.uni.entumano.data.remote.TransporteCatalogoDto
+import pe.edu.uni.entumano.data.remote.TransporteQrDto
+import pe.edu.uni.entumano.data.remote.TransporteTrasladoDto
+import pe.edu.uni.entumano.data.remote.TransporteViajeDto
 
 enum class MainShellTab(val label: String) {
     INICIO("Inicio"),
@@ -26,8 +31,8 @@ enum class ComedorSubTab(val label: String) {
 
 enum class TransporteSubTab(val label: String) {
     MI_BUS("Mi bus"),
-    TICKET("Ticket"),
     MI_QR("Mi QR"),
+    MIS_VIAJES("Mis viajes"),
     HORARIOS("Horarios"),
 }
 
@@ -74,7 +79,13 @@ data class UniAppUiState(
     val absencesCount: Int = 2,
     val selectedRouteId: String = "este",
     val selectedStopName: String = "Los Postes",
-    val nightTicketBooked: Boolean = true,
+    val transportesDirection: String = "IDA",
+    val transportesHabilitado: Boolean = true,
+    val transportesCatalogo: TransporteCatalogoDto? = null,
+    val transportesTraslados: List<TransporteTrasladoDto> = emptyList(),
+    val transportesViajes: List<TransporteViajeDto> = emptyList(),
+    val transportesAvisos: List<TransporteAvisoDto> = emptyList(),
+    val transportesQr: TransporteQrDto? = null,
     val scannerBrightBoost: Boolean = false,
     val forceDarkTheme: Boolean? = null,
 ) {
