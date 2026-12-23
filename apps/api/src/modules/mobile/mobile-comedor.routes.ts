@@ -35,7 +35,7 @@ mobileComedorRoutes.get('/hoy', async (c) => {
   const student = c.get('studentAuth');
   const period = c.req.query('period');
   const fecha = c.req.query('fecha');
-  return c.json(await getComedorHoy(student.codAlumno, period, fecha));
+  return c.json(await getComedorHoy(student.codAlumno, period, fecha, student.id));
 });
 
 mobileComedorRoutes.get('/menu/semana', async (c) => {

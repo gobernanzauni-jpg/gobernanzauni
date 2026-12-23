@@ -1,0 +1,19 @@
+name: Keep API Awake (Comedor Operating Hours)
+
+on:
+  schedule:
+    # Cada 10 min de lunes a sábado entre 11:00–23:59 UTC (06:00–18:59 America/Lima)
+    # Evita el cold start de ~35s de Render Free antes de Desayuno, Almuerzo y Cena.
+    - cron: "*/10 11-23 * * 1-6"
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping Gobernanza API health endpoint
+        run: |
+          status=$(curl -sS -o /dev/null -w "%{http_code}" --max-time 60 https://gobernanza-api.onrender.com/api/health)
+          echo "Health HTTP status: $status"
+          test "$status" -eq 200

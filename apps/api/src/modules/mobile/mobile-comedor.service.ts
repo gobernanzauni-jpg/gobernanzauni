@@ -148,15 +148,49 @@ function initialsOf(nombre: string, apellido: string): string {
   return `${i1}${i2}`.toUpperCase() || 'U';
 }
 
+type CacheEntry<T> = { value: T; expiresAt: number };
+
+const SHARED_CACHE_TTL_MS = 10_000;
+const QUEUE_TICK_THROTTLE_MS = 1_500;
+
+let activePeriodCache = new Map<string, CacheEntry<AcademicPeriodDto>>();
+let policiesCache: CacheEntry<ServicePolicyDto[]> | null = null;
+const dayMetaCache = new Map<string, CacheEntry<{
+  dayStatusRow: { estado: unknown; nota: unknown } | null;
+  progs: Array<Record<string, unknown>>;
+  menuItemsMap: Map<number, Array<{ tipo: string; nombre: string; porcion: string; kcal: number; alergenos: string }>>;
+  turnosRangeByProg: Map<number, { count: number; inicio: string; fin: string }>;
+}>>();
+const lastQueueTickMs = new Map<number, number>();
+
+/**
+ * Invalidates shared comedor read caches immediately after ERP mutations
+ * (policies, periods, daily programming, turno sync, day status, or menu items).
+ */
+export function invalidateComedorCache(): void {
+  activePeriodCache.clear();
+  policiesCache = null;
+  dayMetaCache.clear();
+}
+
 export async function getActivePeriod(
   sqlClient: SqlLike = getSql(),
   periodCode?: string | null,
 ): Promise<AcademicPeriodDto> {
+  const key = periodCode?.trim().toUpperCase() || '__ACTIVE__';
+  const useCache = sqlClient === getSql();
+  if (useCache) {
+    const hit = activePeriodCache.get(key);
+    if (hit && hit.expiresAt > Date.now()) {
+      return hit.value;
+    }
+  }
+
   const rows = periodCode?.trim()
     ? await sqlClient`
         SELECT id, code, starts_on::text AS "startsOn", ends_on::text AS "endsOn", active
         FROM core.academic_period
-        WHERE UPPER(code) = ${periodCode.trim().toUpperCase()}
+        WHERE UPPER(code) = ${key}
         LIMIT 1
       `
     : await sqlClient`
@@ -170,60 +204,68 @@ export async function getActivePeriod(
   if (!r) {
     throw new NotFoundError('No hay periodo académico configurado.');
   }
-  return {
+  const value: AcademicPeriodDto = {
     id: toNum(r.id),
     code: String(r.code),
     startsOn: String(r.startsOn),
     endsOn: String(r.endsOn),
     active: Boolean(r.active),
   };
+  if (useCache) {
+    activePeriodCache.set(key, { value, expiresAt: Date.now() + SHARED_CACHE_TTL_MS });
+  }
+  return value;
 }
 
 export async function getStudentFullProfile(
   codAlumno: string,
   periodCode?: string | null,
   sqlClient: SqlLike = getSql(),
+  resolvedPeriod?: AcademicPeriodDto,
 ): Promise<StudentFullProfile> {
   const code = codAlumno.trim().toUpperCase();
-  const period = await getActivePeriod(sqlClient, periodCode);
+  const period = resolvedPeriod ?? (await getActivePeriod(sqlClient, periodCode));
+  const hoy = todayLima();
 
-  const [alumnoRow] = await sqlClient`
-    SELECT
-      a.id, a.cod_alumno, a.nombre, a.apellido, a.creditos, a.sexo, a.google_email, a.ciclo,
-      f.nombre AS facultad_nombre, f.abreviatura AS facultad_abrev,
-      e.especialidad AS especialidad_nombre
-    FROM public.alumno a
-    JOIN public.facultad f ON f.id = a.id_facultad
-    JOIN public.especialidad e ON e.id = a.id_especialidad
-    WHERE UPPER(a.cod_alumno) = ${code}
-    LIMIT 1
-  `;
+  const [alumnoRows, condRows, eligRows, plRows] = await Promise.all([
+    sqlClient`
+      SELECT
+        a.id, a.cod_alumno, a.nombre, a.apellido, a.creditos, a.sexo, a.google_email, a.ciclo,
+        f.nombre AS facultad_nombre, f.abreviatura AS facultad_abrev,
+        e.especialidad AS especialidad_nombre
+      FROM public.alumno a
+      JOIN public.facultad f ON f.id = a.id_facultad
+      JOIN public.especialidad e ON e.id = a.id_especialidad
+      WHERE a.cod_alumno = ${code}
+      LIMIT 1
+    `,
+    sqlClient`
+      SELECT academic_status, is_resident, credits
+      FROM core.student_condition
+      WHERE student_code = ${code} AND period_id = ${period.id}
+      LIMIT 1
+    `,
+    sqlClient`
+      SELECT status, reason
+      FROM core.module_eligibility
+      WHERE student_code = ${code} AND period_id = ${period.id} AND module_code = 'COMEDOR'
+      LIMIT 1
+    `,
+    sqlClient`
+      SELECT p.id, p.id_tipo_servicio, ts.nombre AS servicio_nombre, p.dias_semana
+      FROM public.pase_libre p
+      JOIN public.tipo_servicio ts ON ts.id = p.id_tipo_servicio
+      WHERE p.cod_alumno = ${code}
+      ORDER BY p.id_tipo_servicio ASC
+    `,
+  ]);
+
+  const alumnoRow = alumnoRows[0];
   if (!alumnoRow) {
     throw new NotFoundError('Estudiante no encontrado.');
   }
-
-  const [condRow] = await sqlClient`
-    SELECT academic_status, is_resident, credits
-    FROM core.student_condition
-    WHERE UPPER(student_code) = ${code} AND period_id = ${period.id}
-    LIMIT 1
-  `;
-
-  const [eligRow] = await sqlClient`
-    SELECT status, reason
-    FROM core.module_eligibility
-    WHERE UPPER(student_code) = ${code} AND period_id = ${period.id} AND module_code = 'COMEDOR'
-    LIMIT 1
-  `;
-
-  const hoy = todayLima();
-  const plRows = await sqlClient`
-    SELECT p.id, p.id_tipo_servicio, ts.nombre AS servicio_nombre, p.dias_semana
-    FROM public.pase_libre p
-    JOIN public.tipo_servicio ts ON ts.id = p.id_tipo_servicio
-    WHERE UPPER(p.cod_alumno) = ${code}
-    ORDER BY p.id_tipo_servicio ASC
-  `;
+  const condRow = condRows[0];
+  const eligRow = eligRows[0];
 
   const academicStatus = condRow ? String(condRow.academic_status) : 'NO_MATRICULADO';
   const isResident = condRow ? Boolean(condRow.is_resident) : false;
@@ -282,6 +324,11 @@ export async function getStudentFullProfile(
 export async function getAllServicePolicies(
   sqlClient: SqlLike = getSql(),
 ): Promise<ServicePolicyDto[]> {
+  const useCache = sqlClient === getSql();
+  if (useCache && policiesCache && policiesCache.expiresAt > Date.now()) {
+    return policiesCache.value;
+  }
+
   const rows = await sqlClient`
     SELECT
       sp.id_tipo_servicio AS "idTipoServicio",
@@ -305,7 +352,7 @@ export async function getAllServicePolicies(
     JOIN public.tipo_servicio ts ON ts.id = sp.id_tipo_servicio
     ORDER BY sp.id_tipo_servicio ASC
   `;
-  return rows.map((r) => ({
+  const result = rows.map((r) => ({
     idTipoServicio: toNum(r.idTipoServicio),
     nombreServicio: String(r.nombreServicio),
     requiereReserva: Boolean(r.requiereReserva),
@@ -324,6 +371,10 @@ export async function getAllServicePolicies(
     horaInicioTurnoLibre: r.horaInicioTurnoLibre ? hhmm(r.horaInicioTurnoLibre) : null,
     habilitarSanciones: Boolean(r.habilitarSanciones),
   }));
+  if (useCache) {
+    policiesCache = { value: result, expiresAt: Date.now() + SHARED_CACHE_TTL_MS };
+  }
+  return result;
 }
 
 async function getPolicyForService(
@@ -365,135 +416,169 @@ async function getMenuItemsByMenuIds(menuIds: number[], sqlClient: SqlLike) {
   return map;
 }
 
+async function getSharedDayMetadata(fecha: string, sql: Sql) {
+  const hit = dayMetaCache.get(fecha);
+  if (hit && hit.expiresAt > Date.now()) {
+    return hit.value;
+  }
+
+  const [dayStatusRows, progs] = await Promise.all([
+    sql`SELECT estado, nota FROM comedor.service_day_status WHERE fecha = ${fecha}::date LIMIT 1`,
+    sql`
+      SELECT
+        ps.id,
+        ps.id_tipo_servicio AS "idTipoServicio",
+        ts.nombre AS "nombreServicio",
+        ps.id_menu AS "idMenu",
+        ps.raciones_virtual AS "racionesVirtual",
+        ps.raciones_prog_libre AS "racionesProgLibre",
+        ps.raciones_dispon_libre AS "racionesDisponLibre",
+        ps.raciones_turno_libre AS "racionesTurnoLibre",
+        ps.turno_libre_activo AS "turnoLibreActivo",
+        m.nombre_plato AS "nombrePlato",
+        m.energia, m.proteinas, m.lipidos, m.carbohidratos
+      FROM public.programacion_servicio ps
+      JOIN public.tipo_servicio ts ON ts.id = ps.id_tipo_servicio
+      LEFT JOIN public.menu_diario m ON m.id = ps.id_menu
+      WHERE ps.fecha_programacion = ${fecha}::date
+      ORDER BY ps.id_tipo_servicio ASC
+    `,
+  ]);
+
+  const menuIds = progs.map((p) => (p.idMenu ? toNum(p.idMenu) : 0)).filter((id) => id > 0);
+  const progIds = progs.map((p) => toNum(p.id));
+
+  const [menuItemsMap, tpRows] = await Promise.all([
+    getMenuItemsByMenuIds(menuIds, sql),
+    progIds.length > 0
+      ? sql`
+          SELECT
+            id_programacion AS "idProgramacion",
+            COUNT(*)::int AS cnt,
+            MIN(hora_inicio)::text AS inicio,
+            MAX(hora_fin)::text AS fin
+          FROM public.turno_programado
+          WHERE id_programacion IN ${sql(progIds)}
+          GROUP BY id_programacion
+        `
+      : Promise.resolve([]),
+  ]);
+
+  const turnosRangeByProg = new Map<number, { count: number; inicio: string; fin: string }>();
+  for (const r of tpRows) {
+    turnosRangeByProg.set(toNum(r.idProgramacion), {
+      count: toNum(r.cnt, 0),
+      inicio: hhmm(r.inicio),
+      fin: hhmm(r.fin),
+    });
+  }
+
+  const value = {
+    dayStatusRow: (dayStatusRows[0] as { estado: unknown; nota: unknown } | undefined) ?? null,
+    progs: progs as unknown as Array<Record<string, unknown>>,
+    menuItemsMap,
+    turnosRangeByProg,
+  };
+  dayMetaCache.set(fecha, { value, expiresAt: Date.now() + SHARED_CACHE_TTL_MS });
+  return value;
+}
+
 export async function getComedorHoy(
   codAlumno: string,
   periodCode?: string | null,
   fechaParam?: string | null,
+  knownStudentId?: number,
 ) {
   const sql = getSql();
   const limaNow = toLimaParts();
   const fecha = fechaParam?.trim() || limaNow.date;
-  const period = await getActivePeriod(sql, periodCode);
-  const profile = await getStudentFullProfile(codAlumno, period.code, sql);
 
-  const [dayStatusRow] = await sql`
-    SELECT estado, nota FROM comedor.service_day_status WHERE fecha = ${fecha}::date LIMIT 1
-  `;
+  // Fetch cached shared metadata + active period + policies in parallel
+  const [period, policies, dayMeta] = await Promise.all([
+    getActivePeriod(sql, periodCode),
+    getAllServicePolicies(sql),
+    getSharedDayMetadata(fecha, sql),
+  ]);
 
-  const progs = await sql`
-    SELECT
-      ps.id,
-      ps.id_tipo_servicio AS "idTipoServicio",
-      ts.nombre AS "nombreServicio",
-      ps.id_menu AS "idMenu",
-      ps.raciones_virtual AS "racionesVirtual",
-      ps.raciones_prog_libre AS "racionesProgLibre",
-      ps.raciones_dispon_libre AS "racionesDisponLibre",
-      ps.raciones_turno_libre AS "racionesTurnoLibre",
-      ps.turno_libre_activo AS "turnoLibreActivo",
-      m.nombre_plato AS "nombrePlato",
-      m.energia, m.proteinas, m.lipidos, m.carbohidratos
-    FROM public.programacion_servicio ps
-    JOIN public.tipo_servicio ts ON ts.id = ps.id_tipo_servicio
-    LEFT JOIN public.menu_diario m ON m.id = ps.id_menu
-    WHERE ps.fecha_programacion = ${fecha}::date
-    ORDER BY ps.id_tipo_servicio ASC
-  `;
-
-  const policies = await getAllServicePolicies(sql);
+  const { dayStatusRow, progs, menuItemsMap, turnosRangeByProg } = dayMeta;
   const policyMap = new Map(policies.map((p) => [p.idTipoServicio, p]));
-
-  const menuIds = progs.map((p) => (p.idMenu ? toNum(p.idMenu) : 0)).filter((id) => id > 0);
-  const menuItemsMap = await getMenuItemsByMenuIds(menuIds, sql);
-
   const progIds = progs.map((p) => toNum(p.id));
+
+  const fetchTickets = (studentId: number) =>
+    progIds.length > 0
+      ? sql`
+          SELECT
+            t.id, t.id_programacion AS "idProgramacion", t.modalidad,
+            t.id_area AS "idArea", ar.area AS "areaNombre",
+            t.id_estado AS "idEstado", et.estado AS "estadoNombre",
+            t.id_turno_programado AS "idTurnoProgramado",
+            tp.numero AS "turnoNumero",
+            tp.hora_inicio::text AS "horaInicio",
+            tp.hora_fin::text AS "horaFin",
+            t.qr_token AS "qrToken",
+            t.qr_version AS "qrVersion",
+            t.cambio_turno_count AS "cambioTurnoCount",
+            t.canceled_at AS "canceledAt"
+          FROM public.ticket_alumno t
+          JOIN public.area_recepcion ar ON ar.id = t.id_area
+          JOIN public.estado_ticket et ON et.id = t.id_estado
+          JOIN public.turno_programado tp ON tp.id = t.id_turno_programado
+          WHERE t.id_alumno = ${studentId}
+            AND t.id_programacion IN ${sql(progIds)}
+        `
+      : Promise.resolve([]);
+
+  // Fetch student-specific profile + live stock (+ tickets if knownStudentId passed) in ONE parallel burst
+  const [profile, stockRows, prefetchedTicketRows] = await Promise.all([
+    getStudentFullProfile(codAlumno, period.code, sql, period),
+    progIds.length > 0
+      ? sql`
+          SELECT
+            r.id_programacion AS "idProgramacion",
+            r.id_area AS "idArea",
+            ar.area AS "areaNombre",
+            COALESCE(SUM(r.cant_registro_virtual), 0)::int AS available
+          FROM public.racion r
+          JOIN public.area_recepcion ar ON ar.id = r.id_area
+          WHERE r.id_programacion IN ${sql(progIds)}
+            AND UPPER(ar.area) NOT IN ('LIBRE', 'PUNTO RESIDENCIA')
+          GROUP BY r.id_programacion, r.id_area, ar.area
+          ORDER BY r.id_programacion ASC, r.id_area ASC
+        `
+      : Promise.resolve([]),
+    knownStudentId ? fetchTickets(knownStudentId) : Promise.resolve(null),
+  ]);
+
   const stockByProg = new Map<number, Array<{ idArea: number; areaNombre: string; available: number }>>();
-  if (progIds.length > 0) {
-    const stockRows = await sql`
-      SELECT
-        r.id_programacion AS "idProgramacion",
-        r.id_area AS "idArea",
-        ar.area AS "areaNombre",
-        COALESCE(SUM(r.cant_registro_virtual), 0)::int AS available
-      FROM public.racion r
-      JOIN public.area_recepcion ar ON ar.id = r.id_area
-      WHERE r.id_programacion IN ${sql(progIds)}
-        AND UPPER(ar.area) NOT IN ('LIBRE', 'PUNTO RESIDENCIA')
-      GROUP BY r.id_programacion, r.id_area, ar.area
-      ORDER BY r.id_programacion ASC, r.id_area ASC
-    `;
-    for (const s of stockRows) {
-      const pid = toNum(s.idProgramacion);
-      const list = stockByProg.get(pid) ?? [];
-      list.push({
-        idArea: toNum(s.idArea),
-        areaNombre: String(s.areaNombre),
-        available: toNum(s.available, 0),
-      });
-      stockByProg.set(pid, list);
-    }
+  for (const s of stockRows) {
+    const pid = toNum(s.idProgramacion);
+    const list = stockByProg.get(pid) ?? [];
+    list.push({
+      idArea: toNum(s.idArea),
+      areaNombre: String(s.areaNombre),
+      available: toNum(s.available, 0),
+    });
+    stockByProg.set(pid, list);
   }
 
   const ticketsByProg = new Map<number, Record<string, unknown>>();
-  if (progIds.length > 0) {
-    const ticketRows = await sql`
-      SELECT
-        t.id, t.id_programacion AS "idProgramacion", t.modalidad,
-        t.id_area AS "idArea", ar.area AS "areaNombre",
-        t.id_estado AS "idEstado", et.estado AS "estadoNombre",
-        t.id_turno_programado AS "idTurnoProgramado",
-        tp.numero AS "turnoNumero",
-        tp.hora_inicio::text AS "horaInicio",
-        tp.hora_fin::text AS "horaFin",
-        t.qr_token AS "qrToken",
-        t.qr_version AS "qrVersion",
-        t.cambio_turno_count AS "cambioTurnoCount",
-        t.canceled_at AS "canceledAt"
-      FROM public.ticket_alumno t
-      JOIN public.area_recepcion ar ON ar.id = t.id_area
-      JOIN public.estado_ticket et ON et.id = t.id_estado
-      JOIN public.turno_programado tp ON tp.id = t.id_turno_programado
-      WHERE t.id_alumno = ${profile.student.id}
-        AND t.id_programacion IN ${sql(progIds)}
-    `;
-    for (const t of ticketRows) {
-      ticketsByProg.set(toNum(t.idProgramacion), {
-        id: toNum(t.id),
-        modalidad: String(t.modalidad),
-        idArea: toNum(t.idArea),
-        areaNombre: String(t.areaNombre),
-        idEstado: toNum(t.idEstado),
-        estadoNombre: String(t.estadoNombre),
-        idTurnoProgramado: toNum(t.idTurnoProgramado),
-        turnoNumero: toNum(t.turnoNumero),
-        timeRange: `${hhmm(t.horaInicio)} – ${hhmm(t.horaFin)}`,
-        qrToken: t.qrToken ? String(t.qrToken) : null,
-        qrVersion: toNum(t.qrVersion, 1),
-        cambioTurnoCount: toNum(t.cambioTurnoCount, 0),
-        canceledAt: t.canceledAt ? String(t.canceledAt) : null,
-      });
-    }
-  }
-
-  const turnosRangeByProg = new Map<number, { count: number; inicio: string; fin: string }>();
-  if (progIds.length > 0) {
-    const tpRows = await sql`
-      SELECT
-        id_programacion AS "idProgramacion",
-        COUNT(*)::int AS cnt,
-        MIN(hora_inicio)::text AS inicio,
-        MAX(hora_fin)::text AS fin
-      FROM public.turno_programado
-      WHERE id_programacion IN ${sql(progIds)}
-      GROUP BY id_programacion
-    `;
-    for (const r of tpRows) {
-      turnosRangeByProg.set(toNum(r.idProgramacion), {
-        count: toNum(r.cnt, 0),
-        inicio: hhmm(r.inicio),
-        fin: hhmm(r.fin),
-      });
-    }
+  const ticketRows = prefetchedTicketRows ?? (await fetchTickets(profile.student.id));
+  for (const t of ticketRows) {
+    ticketsByProg.set(toNum(t.idProgramacion), {
+      id: toNum(t.id),
+      modalidad: String(t.modalidad),
+      idArea: toNum(t.idArea),
+      areaNombre: String(t.areaNombre),
+      idEstado: toNum(t.idEstado),
+      estadoNombre: String(t.estadoNombre),
+      idTurnoProgramado: toNum(t.idTurnoProgramado),
+      turnoNumero: toNum(t.turnoNumero),
+      timeRange: `${hhmm(t.horaInicio)} – ${hhmm(t.horaFin)}`,
+      qrToken: t.qrToken ? String(t.qrToken) : null,
+      qrVersion: toNum(t.qrVersion, 1),
+      cambioTurnoCount: toNum(t.cambioTurnoCount, 0),
+      canceledAt: t.canceledAt ? String(t.canceledAt) : null,
+    });
   }
 
   const servicios = progs.map((p) => {
@@ -707,15 +792,32 @@ async function buildQueueStatusResponse(
   idAlumno: number,
   policy: ServicePolicyDto,
   tx: SqlLike,
+  forceAdvance = false,
 ) {
   const salaWindow = computeSalaWindow(policy, toLimaParts().time);
-  const activeCount = await advanceWaitingQueue(
-    idProgramacion,
-    policy.maxActivosSala,
-    policy.ttlSeleccionSeg,
-    tx,
-    salaWindow.canReserve,
-  );
+  const nowMs = Date.now();
+  const lastTick = lastQueueTickMs.get(idProgramacion) ?? 0;
+  let activeCount: number;
+
+  if (forceAdvance || nowMs - lastTick >= QUEUE_TICK_THROTTLE_MS) {
+    lastQueueTickMs.set(idProgramacion, nowMs);
+    activeCount = await advanceWaitingQueue(
+      idProgramacion,
+      policy.maxActivosSala,
+      policy.ttlSeleccionSeg,
+      tx,
+      salaWindow.canReserve,
+    );
+  } else {
+    const [cntRow] = await tx`
+      SELECT COUNT(*)::int AS active
+      FROM comedor.queue_entry
+      WHERE id_programacion = ${idProgramacion}
+        AND status = 'ADMITTED'
+        AND expires_at > NOW()
+    `;
+    activeCount = toNum(cntRow?.active, 0);
+  }
 
   const [entry] = await tx`
     SELECT id, seq_order, status, joined_at, admitted_at, expires_at, lease_token
@@ -854,7 +956,7 @@ export async function enterWaitingRoom(codAlumno: string, idProgramacion: number
       `;
     }
 
-    return buildQueueStatusResponse(idProgramacion, profile.student.id, policy, tx);
+    return buildQueueStatusResponse(idProgramacion, profile.student.id, policy, tx, true);
   });
 }
 
@@ -866,13 +968,14 @@ export async function getWaitingRoomStatus(idAlumno: number, idProgramacion: num
     `;
     if (!prog) throw new NotFoundError('Programación no encontrada.');
     const policy = await getPolicyForService(toNum(prog.idTipoServicio), tx);
-    if (!isTimeInWindow(toLimaParts().time, policy.horaInicioReserva, policy.horaFinReserva)) {
+    const salaWindow = computeSalaWindow(policy, toLimaParts().time);
+    if (!salaWindow.canQueue) {
       throw new BadRequestError(
-        `Fuera del horario de reserva (${policy.horaInicioReserva} – ${policy.horaFinReserva}).`,
+        `Fuera del horario de sala/reserva (${salaWindow.openSalaTime} – ${policy.horaFinReserva}).`,
         'RESERVATION_WINDOW_CLOSED',
       );
     }
-    return buildQueueStatusResponse(idProgramacion, idAlumno, policy, tx);
+    return buildQueueStatusResponse(idProgramacion, idAlumno, policy, tx, false);
   });
 }
 

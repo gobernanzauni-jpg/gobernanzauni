@@ -39,12 +39,19 @@ export const requireStudentAuth: MiddlewareHandler = async (c, next) => {
     throw new UnauthorizedError('Token inválido para estudiante.', 'TOKEN_INVALID');
   }
 
-  const [row] = await getSql()`
-    SELECT id, cod_alumno, nombre, apellido, active_session_jti
-    FROM public.alumno
-    WHERE UPPER(cod_alumno) = ${claims.sub.toUpperCase()}
-    LIMIT 1
-  `;
+  const [row] = claims.studentId
+    ? await getSql()`
+        SELECT id, cod_alumno, nombre, apellido, active_session_jti
+        FROM public.alumno
+        WHERE id = ${Number(claims.studentId)}
+        LIMIT 1
+      `
+    : await getSql()`
+        SELECT id, cod_alumno, nombre, apellido, active_session_jti
+        FROM public.alumno
+        WHERE cod_alumno = ${claims.sub.toUpperCase()}
+        LIMIT 1
+      `;
 
   if (!row) {
     throw new UnauthorizedError('Estudiante no encontrado.', 'TOKEN_INVALID');

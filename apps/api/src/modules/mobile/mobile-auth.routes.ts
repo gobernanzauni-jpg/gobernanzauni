@@ -37,7 +37,7 @@ mobileAuthRoutes.post('/login', async (c) => {
   const [alumno] = await sql`
     SELECT id, cod_alumno, nombre, apellido, password_hash, must_change_password
     FROM public.alumno
-    WHERE UPPER(cod_alumno) = ${codigo}
+    WHERE cod_alumno = ${codigo}
     LIMIT 1
   `;
 
@@ -50,24 +50,27 @@ mobileAuthRoutes.post('/login', async (c) => {
     throw new UnauthorizedError('Código UNI o contraseña incorrectos.', 'INVALID_CREDENTIALS');
   }
 
-  // Enforce single active session per student
+  // Enforce single active session per student while loading period/token in parallel
   const jti = crypto.randomBytes(24).toString('hex');
-  await sql`
-    UPDATE public.alumno
-    SET active_session_jti = ${jti}, updated_at = NOW()
-    WHERE id = ${toNum(alumno.id)}
-  `;
+  const studentId = toNum(alumno.id);
+  const codAlumno = String(alumno.cod_alumno);
+  const [, token, period] = await Promise.all([
+    sql`
+      UPDATE public.alumno
+      SET active_session_jti = ${jti}, updated_at = NOW()
+      WHERE id = ${studentId}
+    `,
+    signStudentToken({
+      studentId,
+      codAlumno,
+      nombre: String(alumno.nombre),
+      apellido: String(alumno.apellido),
+      jti,
+    }),
+    getActivePeriod(sql),
+  ]);
 
-  const token = await signStudentToken({
-    studentId: toNum(alumno.id),
-    codAlumno: String(alumno.cod_alumno),
-    nombre: String(alumno.nombre),
-    apellido: String(alumno.apellido),
-    jti,
-  });
-
-  const period = await getActivePeriod(sql);
-  const profile = await getStudentFullProfile(String(alumno.cod_alumno), period.code, sql);
+  const profile = await getStudentFullProfile(codAlumno, period.code, sql, period);
 
   return c.json({
     token,

@@ -7,6 +7,7 @@ import { publishPoliticaUpdated } from '../../lib/realtime.js';
 import { requireAuth, requireRoles } from '../../middleware/auth.js';
 import {
   getAllServicePolicies,
+  invalidateComedorCache,
   validarEscaneoPuerta,
 } from '../mobile/mobile-comedor.service.js';
 
@@ -120,6 +121,7 @@ comedorPoliticasRoutes.put('/politicas/:idTipoServicio', requireRoles('ADMINISTR
     RETURNING id_tipo_servicio
   `;
   if (!updated) throw new NotFoundError('Política de servicio no encontrada.');
+  invalidateComedorCache();
   const all = await getAllServicePolicies(sql);
   const policyOut = all.find((x) => x.idTipoServicio === idTipoServicio);
   await publishPoliticaUpdated(policyOut).catch(() => {});
@@ -205,6 +207,7 @@ comedorPoliticasRoutes.post('/politicas/:idTipoServicio/sincronizar-turnos', req
     }
   });
 
+  invalidateComedorCache();
   await publishPoliticaUpdated({ idTipoServicio, syncedTurnosHoy: true }).catch(() => {});
   return c.json({
     ok: true,
@@ -240,6 +243,7 @@ comedorPoliticasRoutes.post('/periodos/:code/activar', requireRoles('ADMINISTRAD
     await tx`UPDATE core.academic_period SET active = FALSE`;
     await tx`UPDATE core.academic_period SET active = TRUE WHERE id = ${toNum(target.id)}`;
   });
+  invalidateComedorCache();
   return c.json({ ok: true, activePeriod: code });
 });
 
@@ -257,6 +261,7 @@ comedorPoliticasRoutes.post('/programacion/:id/turno-libre', async (c) => {
     RETURNING id, turno_libre_activo AS "turnoLibreActivo", raciones_turno_libre AS "racionesTurnoLibre"
   `;
   if (!updated) throw new NotFoundError('Programación no encontrada.');
+  invalidateComedorCache();
   return c.json({
     id: toNum(updated.id),
     turnoLibreActivo: Boolean(updated.turnoLibreActivo),
@@ -292,6 +297,7 @@ comedorPoliticasRoutes.put('/dias/:fecha', requireRoles('ADMINISTRADOR'), async 
       nota = EXCLUDED.nota,
       updated_at = NOW()
   `;
+  invalidateComedorCache();
   return c.json({ fecha, estado: parsed.data.estado, nota: parsed.data.nota ?? null });
 });
 
@@ -329,6 +335,7 @@ comedorPoliticasRoutes.put('/menu/:idMenu/items', requireRoles('ADMINISTRADOR'),
       WHERE id = ${idMenu}
     `;
   });
+  invalidateComedorCache();
   return c.json({ ok: true, idMenu });
 });
 
