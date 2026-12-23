@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, todayLimaDate } from '../lib/api';
+import { computeBearingDeg, createUniBusIcon } from '../lib/busMarker';
 import type { CentroControlFeedDto, RutaCompletaDto, RutaStopDto, TrasladoDto } from '../types';
 
 const UNI_CENTER: [number, number] = [-12.0192, -77.0488];
@@ -62,6 +63,7 @@ interface SimBusState {
   lastStopIdxVisited: number;
   lat: number;
   lon: number;
+  headingDeg: number;
   speedKmh: number;
   currentStopName: string;
   nextStopName: string;
@@ -121,6 +123,8 @@ function buildInitialSimFleet(
     const startFrac = (rIdx * 0.14 + 0.08) % 0.65;
     const startIdx = Math.floor(startFrac * (s.polyline.length - 1));
     const [lat, lon] = s.polyline[startIdx];
+    const nextPt = s.polyline[Math.min(s.polyline.length - 1, startIdx + 1)];
+    const headingDeg = computeBearingDeg([lat, lon], nextPt);
     const stopIdx = s.paraderos.length > 0 ? findNearestStopIndex(lat, lon, s.paraderos) : 0;
     const aforo = tr?.aforoReferencial ?? 80;
 
@@ -172,6 +176,7 @@ function buildInitialSimFleet(
       lastStopIdxVisited: stopIdx,
       lat,
       lon,
+      headingDeg,
       speedKmh: Math.round(24 + rng() * 14),
       currentStopName: s.paraderos[stopIdx]?.name ?? 'En ruta',
       nextStopName: s.paraderos[Math.min(s.paraderos.length - 1, stopIdx + 1)]?.name ?? 'Destino final',
@@ -265,6 +270,8 @@ export function CentroControlPage() {
           const stepPts = Math.max(1, Math.round(s.polyline.length / 85));
           const nextIdx = (cur.progressIdx + stepPts) % s.polyline.length;
           const [lat, lon] = s.polyline[nextIdx];
+          const lookAhead = s.polyline[Math.min(s.polyline.length - 1, nextIdx + 1)];
+          const headingDeg = computeBearingDeg([lat, lon], lookAhead);
           const wrapped = nextIdx < cur.progressIdx;
           const stopIdx = s.paraderos.length > 0 ? findNearestStopIndex(lat, lon, s.paraderos) : 0;
           const crossedStop = stopIdx !== cur.lastStopIdxVisited || wrapped;
@@ -388,6 +395,7 @@ export function CentroControlPage() {
             lastStopIdxVisited: stopIdx,
             lat,
             lon,
+            headingDeg,
             speedKmh: Math.round(20 + Math.random() * 20),
             currentStopName: s.paraderos[stopIdx]?.name ?? cur.currentStopName,
             nextStopName:
@@ -487,15 +495,13 @@ export function CentroControlPage() {
         const isOver = occ > bus.aforoReferencial;
         const isNear = !isOver && pct >= 85;
         const isSel = bus.rutaSlug === selectedSlug;
-        const ring = isOver
-          ? '#DC2626'
-          : isNear
-            ? '#D97706'
-            : '#FFFFFF';
-        const icon = L.divIcon({
-          className: '',
-          html: `<div style="display:flex;align-items:center;gap:4px;padding:3px 8px;border-radius:9999px;background:${bus.colorHex};color:#fff;font-size:11px;font-weight:800;border:${isSel ? '3px' : '2px'} solid ${ring};box-shadow:0 3px 10px rgba(0,0,0,0.4);white-space:nowrap;transform:translate(-50%,-50%);">${bus.unidadCodigo} · ${occ}/${bus.aforoReferencial}${isOver ? ' !' : ''}</div>`,
-          iconSize: [0, 0],
+        const icon = createUniBusIcon({
+          colorHex: bus.colorHex,
+          label: `${bus.unidadCodigo} · ${occ}/${bus.aforoReferencial}${isOver ? ' !' : ''}`,
+          headingDeg: bus.headingDeg,
+          selected: isSel,
+          overAforo: isOver,
+          nearAforo: isNear,
         });
         L.marker([bus.lat, bus.lon], { icon, zIndexOffset: isSel ? 1000 : isOver ? 800 : 400 })
           .on('click', () => {
@@ -514,11 +520,13 @@ export function CentroControlPage() {
           const p = t.posicion!;
           const isOver = t.sobreAforo;
           const isSel = t.rutaSlug === selectedSlug;
-          const ring = p.sinSenal ? '#9CA3AF' : isOver ? '#DC2626' : '#FFFFFF';
-          const icon = L.divIcon({
-            className: '',
-            html: `<div style="display:flex;align-items:center;gap:4px;padding:3px 8px;border-radius:9999px;background:${t.colorHex};color:#fff;font-size:11px;font-weight:800;border:${isSel ? '3px' : '2px'} solid ${ring};box-shadow:0 3px 10px rgba(0,0,0,0.4);white-space:nowrap;transform:translate(-50%,-50%);opacity:${p.sinSenal ? 0.65 : 1}">${t.unidadCodigo ?? 'BUS'} · ${t.ocupacionActual}/${t.aforoReferencial}${isOver ? ' !' : ''}</div>`,
-            iconSize: [0, 0],
+          const icon = createUniBusIcon({
+            colorHex: t.colorHex,
+            label: `${t.unidadCodigo ?? 'BUS'} · ${t.ocupacionActual}/${t.aforoReferencial}${isOver ? ' !' : ''}`,
+            headingDeg: p.heading || 0,
+            selected: isSel,
+            overAforo: isOver,
+            noSignal: p.sinSenal,
           });
           L.marker([p.lat, p.lon], { icon, zIndexOffset: isSel ? 1000 : 400 })
             .on('click', () => {

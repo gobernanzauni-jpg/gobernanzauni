@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import L from 'leaflet';
 import { Pause, Play, RefreshCw, Repeat, RotateCcw, StopCircle } from 'lucide-react';
 import { api, todayLimaDate } from '../lib/api';
+import { computeBearingDeg, createUniBusIcon } from '../lib/busMarker';
 import type { RutaCompletaDto, TrasladoDto, UnidadDto } from '../types';
 import { StatusBadge } from './DashboardPage';
 
@@ -92,11 +93,13 @@ export function ViajesPage() {
       }
     }
     if (selectedTraslado.posicion) {
-      const icon = L.divIcon({
-        className: '',
-        html: `<div class="bus-pin" style="background:${selectedTraslado.colorHex}">${selectedTraslado.unidadCodigo ?? 'BUS'}</div>`,
-        iconSize: [34, 34],
-        iconAnchor: [17, 17],
+      const icon = createUniBusIcon({
+        colorHex: selectedTraslado.colorHex,
+        label: `${selectedTraslado.unidadCodigo ?? 'BUS'} · ${selectedTraslado.ocupacionActual}/${selectedTraslado.aforoReferencial}`,
+        headingDeg: selectedTraslado.posicion.heading || 0,
+        selected: true,
+        overAforo: selectedTraslado.sobreAforo,
+        noSignal: selectedTraslado.posicion.sinSenal,
       });
       L.marker([selectedTraslado.posicion.lat, selectedTraslado.posicion.lon], { icon })
         .bindPopup(
@@ -125,13 +128,15 @@ export function ViajesPage() {
         setSimRunning(false);
         return;
       }
+      const nextPt = selectedPolyline[Math.min(selectedPolyline.length - 1, cursor + 1)];
+      const heading = computeBearingDeg(pt, nextPt);
       try {
         await api.postPosicion({
           trasladoId: selectedTraslado.id,
           lat: pt[0],
           lon: pt[1],
           speedKmh: simSpeedKmh,
-          heading: 0,
+          heading,
           source: 'SIMULATED',
         });
         setTraslados((prev) =>
@@ -144,7 +149,7 @@ export function ViajesPage() {
                     lat: pt[0],
                     lon: pt[1],
                     speedKmh: simSpeedKmh,
-                    heading: 0,
+                    heading,
                     source: 'SIMULATED',
                     updatedAt: new Date().toISOString(),
                     ageSec: 0,
