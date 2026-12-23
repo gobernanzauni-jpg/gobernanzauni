@@ -28,6 +28,8 @@ import { historicoRoutes } from './modules/historico/historico.routes.js';
 import { mobileAuthRoutes } from './modules/mobile/mobile-auth.routes.js';
 import { mobileComedorRoutes } from './modules/mobile/mobile-comedor.routes.js';
 import { comedorPoliticasRoutes } from './modules/comedor-politicas/politicas.routes.js';
+import { transportesRoutes } from './modules/transportes/transportes.routes.js';
+import { mobileTransportesRoutes } from './modules/transportes/mobile-transportes.routes.js';
 import { realtimeRoutes } from './lib/realtime.js';
 
 const app = new Hono();
@@ -75,6 +77,8 @@ app.route('/api/historico', historicoRoutes);
 app.route('/api/comedor', comedorPoliticasRoutes);
 app.route('/api/mobile/auth', mobileAuthRoutes);
 app.route('/api/mobile/comedor', mobileComedorRoutes);
+app.route('/api/transportes', transportesRoutes);
+app.route('/api/mobile/transportes', mobileTransportesRoutes);
 app.route('/api/realtime', realtimeRoutes);
 
 export default app;
