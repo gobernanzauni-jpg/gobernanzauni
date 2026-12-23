@@ -24,6 +24,7 @@ const livePosCache = new Map<number, CacheEntry<LivePosicionDto | null>>();
 const trasladosCache = new Map<string, CacheEntry<unknown[]>>();
 const paramCache = new Map<string, CacheEntry<number>>();
 let avisosCache: CacheEntry<Array<Record<string, unknown>>> | null = null;
+let feedCache: CacheEntry<CentroControlFeedDto> | null = null;
 
 export function invalidateTransportesCache(): void {
   rutasCache = null;
@@ -31,6 +32,35 @@ export function invalidateTransportesCache(): void {
   trasladosCache.clear();
   paramCache.clear();
   avisosCache = null;
+  feedCache = null;
+}
+
+export interface CentroControlFeedDto {
+  ultimasLecturas: Array<{
+    id: number;
+    trasladoId: number;
+    rutaNombre: string;
+    colorHex: string;
+    unidadCodigo: string | null;
+    direction: string;
+    tipo: string;
+    resEmbarque: string;
+    motivo: string | null;
+    paraderoNombre: string | null;
+    codAlumno: string | null;
+    createdAt: string;
+  }>;
+  esperandoPorParadero: Array<{
+    trasladoId: number;
+    paraderoId: number;
+    paraderoNombre: string;
+    cantidad: number;
+  }>;
+  rechazosHoy: Array<{
+    motivo: string;
+    total: number;
+  }>;
+  subidasHoyTotal: number;
 }
 
 export interface RutaStopDto {
@@ -1180,6 +1210,7 @@ export async function registrarLectura(input: {
 
   livePosCache.delete(input.trasladoId);
   trasladosCache.clear();
+  feedCache = null;
   const [aforo] = await sql`
     SELECT aforo_referencial AS "aforoReferencial", ocupacion_actual AS "ocupacionActual",
            porcentaje_aforo AS "porcentajeAforo", sobre_aforo AS "sobreAforo"
@@ -1419,4 +1450,85 @@ export async function getReportesResumen() {
     porRuta,
     aforoEnVivo: sobreAforo,
   };
+}
+
+export async function getCentroControlFeed(): Promise<CentroControlFeedDto> {
+  if (feedCache && feedCache.expiresAt > Date.now()) {
+    return feedCache.value;
+  }
+  const sql = getSql();
+  const hoy = todayLima();
+  const [lecturas, esperando, rechazos, subidas] = await Promise.all([
+    sql`
+      SELECT
+        e.id, e.traslado_id AS "trasladoId", r.name AS "rutaNombre", r.color_hex AS "colorHex",
+        u.codigo AS "unidadCodigo", rs.direction, e.tipo, e.res_embarque AS "resEmbarque",
+        e.motivo, p.name AS "paraderoNombre", a.cod_alumno AS "codAlumno", e.scanned_at AS "createdAt"
+      FROM transportes.embarque e
+      JOIN transportes.servicio_traslado t ON t.id = e.traslado_id
+      JOIN transportes.ruta_sentido rs ON rs.id = t.ruta_sentido_id
+      JOIN transportes.ruta r ON r.id = rs.ruta_id
+      LEFT JOIN transportes.asignacion_unidad au ON au.id = t.asignacion_id
+      LEFT JOIN transportes.unidad u ON u.id = au.unidad_id
+      LEFT JOIN transportes.paradero p ON p.id = e.paradero_id
+      LEFT JOIN public.alumno a ON a.id = e.id_alumno
+      WHERE t.fecha = ${hoy}::date
+      ORDER BY e.scanned_at DESC
+      LIMIT 30
+    `,
+    sql`
+      SELECT
+        ap.traslado_id AS "trasladoId", ap.paradero_id AS "paraderoId",
+        p.name AS "paraderoNombre", COUNT(DISTINCT ap.id_alumno)::int AS cantidad
+      FROM transportes.aviso_paradero ap
+      JOIN transportes.paradero p ON p.id = ap.paradero_id
+      WHERE ap.created_at >= NOW() - INTERVAL '15 minutes'
+      GROUP BY ap.traslado_id, ap.paradero_id, p.name
+    `,
+    sql`
+      SELECT COALESCE(e.motivo, 'desconocido') AS motivo, COUNT(*)::int AS total
+      FROM transportes.embarque e
+      JOIN transportes.servicio_traslado t ON t.id = e.traslado_id
+      WHERE t.fecha = ${hoy}::date AND e.res_embarque = 'rojo'
+      GROUP BY e.motivo
+      ORDER BY total DESC
+    `,
+    sql`
+      SELECT COUNT(*)::int AS total
+      FROM transportes.embarque e
+      JOIN transportes.servicio_traslado t ON t.id = e.traslado_id
+      WHERE t.fecha = ${hoy}::date AND e.tipo = 'SUBIDA' AND e.res_embarque = 'verde'
+    `,
+  ]);
+
+  const value: CentroControlFeedDto = {
+    ultimasLecturas: lecturas.map((x) => ({
+      id: toNum(x.id),
+      trasladoId: toNum(x.trasladoId),
+      rutaNombre: String(x.rutaNombre),
+      colorHex: String(x.colorHex),
+      unidadCodigo: x.unidadCodigo ? String(x.unidadCodigo) : null,
+      direction: String(x.direction),
+      tipo: String(x.tipo),
+      resEmbarque: String(x.resEmbarque),
+      motivo: x.motivo ? String(x.motivo) : null,
+      paraderoNombre: x.paraderoNombre ? String(x.paraderoNombre) : null,
+      codAlumno: x.codAlumno ? String(x.codAlumno) : null,
+      createdAt: new Date(String(x.createdAt)).toISOString(),
+    })),
+    esperandoPorParadero: esperando.map((x) => ({
+      trasladoId: toNum(x.trasladoId),
+      paraderoId: toNum(x.paraderoId),
+      paraderoNombre: String(x.paraderoNombre),
+      cantidad: toNum(x.cantidad, 0),
+    })),
+    rechazosHoy: rechazos.map((x) => ({
+      motivo: String(x.motivo),
+      total: toNum(x.total, 0),
+    })),
+    subidasHoyTotal: toNum(subidas[0]?.total, 0),
+  };
+
+  feedCache = { value, expiresAt: Date.now() + DEFAULT_LIVE_TTL_MS };
+  return value;
 }

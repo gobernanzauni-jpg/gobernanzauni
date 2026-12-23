@@ -9,6 +9,7 @@ import {
   Menu,
   Navigation,
   QrCode,
+  Radio,
   X,
 } from 'lucide-react';
 import { useState } from 'react';
@@ -16,6 +17,7 @@ import { useAuth } from '../context/AuthContext';
 
 const navItems = [
   { to: '/', label: 'Resumen', icon: LayoutDashboard, end: true },
+  { to: '/centro-control', label: 'Centro de Control', icon: Radio },
   { to: '/rutas', label: 'Rutas y Mapa', icon: MapIcon },
   { to: '/viajes', label: 'Viajes y GPS', icon: Navigation },
   { to: '/escaner', label: 'Escáner QR', icon: QrCode },

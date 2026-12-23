@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { AlertTriangle, Bus, Map as MapIcon, Navigation, QrCode, RefreshCw, Users } from 'lucide-react';
+import { AlertTriangle, Bus, Map as MapIcon, Navigation, QrCode, Radio, RefreshCw, Users } from 'lucide-react';
 import { api, todayLimaDate } from '../lib/api';
 import type { ReportesResumenDto, TrasladoDto, UnidadDto } from '../types';
 
@@ -49,6 +49,13 @@ export function DashboardPage() {
           <p className="text-sm text-stone-500">Operación del día {todayLimaDate()} (actualización cada 15s)</p>
         </div>
         <div className="flex items-center gap-2">
+          <Link
+            to="/centro-control"
+            className="inline-flex items-center gap-2 rounded-xl bg-brand-950 px-3.5 py-2 text-xs font-semibold text-white hover:bg-brand-900"
+          >
+            <Radio className="h-4 w-4 text-amber-300" />
+            Centro de Control
+          </Link>
           <Link
             to="/rutas"
             className="inline-flex items-center gap-2 rounded-xl border border-surface-border bg-white px-3.5 py-2 text-xs font-semibold text-stone-700 hover:bg-surface-muted"

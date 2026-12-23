@@ -10,6 +10,7 @@ import {
   createRuta,
   createUnidad,
   deleteRuta,
+  getCentroControlFeed,
   getParametros,
   getReportesResumen,
   getRutasCatalogo,
@@ -279,3 +280,4 @@ transportesRoutes.post('/avisos', async (c) => {
 });
 transportesRoutes.get('/propuestas', async (c) => c.json(await listPropuestasParadero()));
 transportesRoutes.get('/reportes/resumen', async (c) => c.json(await getReportesResumen()));
+transportesRoutes.get('/centro-control/feed', async (c) => c.json(await getCentroControlFeed()));

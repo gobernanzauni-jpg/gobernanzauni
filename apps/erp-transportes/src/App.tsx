@@ -2,6 +2,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout';
 import { useAuth } from './context/AuthContext';
 import { AvisosPage } from './pages/AvisosPage';
+import { CentroControlPage } from './pages/CentroControlPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { EscanerPage } from './pages/EscanerPage';
 import { LoginPage } from './pages/LoginPage';
@@ -34,6 +35,7 @@ export function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route path="/" element={<DashboardPage />} />
+        <Route path="/centro-control" element={<CentroControlPage />} />
         <Route path="/rutas" element={<RutasEditorPage />} />
         <Route path="/viajes" element={<ViajesPage />} />
         <Route path="/escaner" element={<EscanerPage />} />

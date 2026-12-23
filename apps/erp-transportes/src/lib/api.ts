@@ -1,5 +1,6 @@
 import type {
   AvisoDto,
+  CentroControlFeedDto,
   LecturaResponseDto,
   ParaderoMaestroDto,
   ParametroDto,
@@ -257,6 +258,7 @@ export const api = {
       body: JSON.stringify({ value }),
     }),
   getReportesResumen: () => request<ReportesResumenDto>('/transportes/reportes/resumen'),
+  getCentroControlFeed: () => request<CentroControlFeedDto>('/transportes/centro-control/feed'),
 };
 
 export function haversineKm(polyline: Array<[number, number]>): number {

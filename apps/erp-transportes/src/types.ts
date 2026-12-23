@@ -165,3 +165,31 @@ export interface ReportesResumenDto {
     sobreAforo: boolean;
   }>;
 }
+
+export interface CentroControlFeedDto {
+  ultimasLecturas: Array<{
+    id: number;
+    trasladoId: number;
+    rutaNombre: string;
+    colorHex: string;
+    unidadCodigo: string | null;
+    direction: string;
+    tipo: string;
+    resEmbarque: string;
+    motivo: string | null;
+    paraderoNombre: string | null;
+    codAlumno: string | null;
+    createdAt: string;
+  }>;
+  esperandoPorParadero: Array<{
+    trasladoId: number;
+    paraderoId: number;
+    paraderoNombre: string;
+    cantidad: number;
+  }>;
+  rechazosHoy: Array<{
+    motivo: string;
+    total: number;
+  }>;
+  subidasHoyTotal: number;
+}
